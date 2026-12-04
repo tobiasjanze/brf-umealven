@@ -7933,11 +7933,24 @@ if (home) {
         // Varje knapp måste få sin egen vinkel runt cirkeln. Utan denna
         // CSS-variabel hamnar samtliga knappar ovanpå varandra i mitten.
         button.style.setProperty('--angle', (index * 30) + 'deg');
-        button.addEventListener('click', () => {
+        // Touch/pointer hanteras direkt vid peksläpp. På iOS kan ett
+        // vanligt click utebli när knappen samtidigt animeras till mitten.
+        const selectMonth = () => {
           const month = Number(button.dataset.month);
           if (!Number.isInteger(month) || month < 1 || month > 12) return;
+          if (selectedAnnualMonth === month) return;
           selectedAnnualMonth = month;
           renderAnnualWheel();
+        };
+        button.addEventListener('pointerup', event => {
+          if (event.pointerType === 'touch' || event.pointerType === 'pen' || event.pointerType === 'mouse') {
+            event.preventDefault();
+            selectMonth();
+          }
+        });
+        // Tangentbordsstyrning: native click utan pointer-event.
+        button.addEventListener('click', event => {
+          if (event.detail === 0) selectMonth();
         });
         wheel.append(button);
         return button;
