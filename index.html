@@ -7753,10 +7753,16 @@ if (home) {
   }
 
   function annualEventMonth(item) {
-    if (item.recurring_month) return Number(item.recurring_month);
-    if (item.event_date) {
-      const month = Number(String(item.event_date).slice(5, 7));
-      return Number.isFinite(month) ? month : null;
+    if (item.recurring_month) {
+      const recurringMonth = Number(item.recurring_month);
+      return recurringMonth >= 1 && recurringMonth <= 12 ? recurringMonth : null;
+    }
+    // Fast datum används i första hand. Aktiviteter som saknar fast datum
+    // kan ändå vara månadsbundna via start- eller slutdatum.
+    const dateValue = item.event_date || item.start_date || item.end_date;
+    if (dateValue) {
+      const month = Number(String(dateValue).slice(5, 7));
+      return month >= 1 && month <= 12 ? month : null;
     }
     return null;
   }
@@ -9655,6 +9661,43 @@ async function loadUserRole(user) {
 #meetingTimerWheelPicker .mt-wheel-item{height:40px;display:flex;align-items:center;justify-content:center;font-size:1.45rem;font-weight:800;color:#1768B3;scroll-snap-align:center;cursor:pointer;user-select:none}
 #meetingTimerWheelPicker .mt-wheel-item.selected{background:#d8ebfb;color:#124f88;border-top:1px solid #b6d5ef;border-bottom:1px solid #b6d5ef}
 #meetingTimerWheelPicker .mt-wheel:disabled{opacity:.6}
+/* Slutlig vald-månad-interaktion: vald knapp glider in till cirkelns mitt. */
+.yearwheel-month {
+  transition:
+    left 1.35s cubic-bezier(.22,.75,.2,1),
+    top 1.35s cubic-bezier(.22,.75,.2,1),
+    transform 1.35s cubic-bezier(.22,.75,.2,1),
+    background-color 1.1s ease,
+    color 1.1s ease,
+    border-color 1.1s ease,
+    box-shadow 1.1s ease,
+    outline-color 1.1s ease !important;
+  will-change: left, top, transform;
+}
+.yearwheel-month.active {
+  left: 50% !important;
+  top: 50% !important;
+  transform: translate(-50%, -50%) scale(1.16) !important;
+  z-index: 20 !important;
+  background: #174f78 !important;
+  color: #fff !important;
+  border: 3px solid #0e3c60 !important;
+  outline: 4px solid #f0b84b !important;
+  outline-offset: 4px !important;
+  box-shadow: 0 0 0 9px rgba(240,184,75,.25), 0 10px 24px rgba(23,50,77,.34) !important;
+}
+.yearwheel-circle:has(.yearwheel-month.active) .yearwheel-center {
+  opacity: 0;
+  transition: opacity .65s ease;
+}
+.yearwheel-center { transition: opacity .65s ease; }
+@media (max-width:760px) {
+  .yearwheel-month.active {
+    left: 50% !important;
+    top: 50% !important;
+    transform: translate(-50%, -50%) scale(1.16) !important;
+  }
+}
 </style>
 <button id="meetingTimerLauncher" type="button" aria-label="Visa mötestimer">⏱ Mötestimer</button>
 <section id="meetingTimerWidget" class="hidden" role="dialog" aria-label="Gemensam mötestimer">
