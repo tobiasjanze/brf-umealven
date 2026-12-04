@@ -7916,6 +7916,9 @@ if (home) {
         button.textContent = month.slice(0, 3);
         button.setAttribute('aria-label', month);
         button.dataset.month = String(index + 1);
+        // Varje knapp måste få sin egen vinkel runt cirkeln. Utan denna
+        // CSS-variabel hamnar samtliga knappar ovanpå varandra i mitten.
+        button.style.setProperty('--angle', (index * 30) + 'deg');
         button.addEventListener('click', () => {
           selectedAnnualMonth = Number(button.dataset.month);
           renderAnnualWheel();
