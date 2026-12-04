@@ -7917,25 +7917,9 @@ if (home) {
     const wheel = $('annualWheel');
     if (!wheel) return;
 
-    // Skapa månadsknapparna endast första gången. Behåll DOM-elementen
-    // vid månadsväxling så att mobilens layout inte hoppar.
-    // En gemensam klickhanterare gör månadsväxlingen stabil även om
-    // knapparna behöver byggas om efter en omladdning.
-    if (!wheel.dataset.monthClickHandler) {
-      wheel.addEventListener('click', event => {
-        const button = event.target.closest('.yearwheel-month');
-        if (!button || !wheel.contains(button)) return;
-        selectedAnnualMonth = Number(button.dataset.month);
-        renderAnnualWheel();
-        if (window.matchMedia('(max-width: 760px)').matches) {
-          requestAnimationFrame(() => {
-            $('annualListHeading')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-          });
-        }
-      });
-      wheel.dataset.monthClickHandler = 'true';
-    }
-
+    // Månadsval hanteras direkt av respektive knapp. Vi undviker
+    // automatisk scrollning på mobil eftersom den flyttar årshjulet
+    // medan användaren försöker välja nästa månad.
     let monthButtons = Array.from(wheel.querySelectorAll('.yearwheel-month'));
     if (monthButtons.length !== annualMonths.length) {
       monthButtons.forEach(button => button.remove());
@@ -7949,6 +7933,12 @@ if (home) {
         // Varje knapp måste få sin egen vinkel runt cirkeln. Utan denna
         // CSS-variabel hamnar samtliga knappar ovanpå varandra i mitten.
         button.style.setProperty('--angle', (index * 30) + 'deg');
+        button.addEventListener('click', () => {
+          const month = Number(button.dataset.month);
+          if (!Number.isInteger(month) || month < 1 || month > 12) return;
+          selectedAnnualMonth = month;
+          renderAnnualWheel();
+        });
         wheel.append(button);
         return button;
       });
@@ -7966,6 +7956,8 @@ if (home) {
     });
 
     $('annualShowAll')?.classList.toggle('active', selectedAnnualMonth === null);
+    // Filtrera läsvyn omedelbart efter varje val – oberoende av
+    // animationen som flyttar den valda månaden till mitten.
     renderAnnualEventsList();
     applyRolePermissions();
   }
