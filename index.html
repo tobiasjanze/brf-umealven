@@ -7163,11 +7163,49 @@ async function editDocument(doc) {
     activePptxOverlay=null;
   }
 
+  // PPTXjs needs run-level formatting for text runs in some PowerPoint files.
+  // PowerPoint often stores the default font colour in a:pPr/a:defRPr instead.
+  // Copy that formatting to runs that do not declare their own formatting.
+  // The downloaded original is never changed; this only prepares an in-memory preview.
+  async function normalizePowerPointRunFormatting(blob) {
+    const JSZip = await loadJsZipReader();
+    const zip = await JSZip.loadAsync(blob);
+    const slideFiles = Object.keys(zip.files).filter(name =>
+      /^ppt\/slides\/slide\\d+\.xml$/.test(name) && !zip.files[name].dir
+    );
+    const parser = new DOMParser();
+    const serializer = new XMLSerializer();
+    const ns = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+    for (const name of slideFiles) {
+      const file = zip.file(name);
+      const xml = await file.async('text');
+      const docXml = parser.parseFromString(xml, 'application/xml');
+      if (docXml.getElementsByTagName('parsererror').length) continue;
+      const paragraphs = Array.from(docXml.getElementsByTagNameNS(ns, 'p'));
+      for (const paragraph of paragraphs) {
+        const pPr = Array.from(paragraph.children).find(node => node.localName === 'pPr');
+        const defaultRun = pPr && Array.from(pPr.children).find(node => node.localName === 'defRPr');
+        if (!defaultRun) continue;
+        for (const run of Array.from(paragraph.children).filter(node =>
+          node.localName === 'r' || node.localName === 'fld'
+        )) {
+          const hasRunProps = Array.from(run.children).some(node => node.localName === 'rPr');
+          if (hasRunProps) continue;
+          const runProps = defaultRun.cloneNode(true);
+          run.insertBefore(runProps, run.firstChild);
+        }
+      }
+      zip.file(name, serializer.serializeToString(docXml));
+    }
+    return zip.generateAsync({type:'blob',mimeType:'application/vnd.openxmlformats-officedocument.presentationml.presentation'});
+  }
+
   async function openPowerPointDocument(doc,path) {
     closePowerPointPreview();
     message('Hämtar PowerPoint-presentationen…','ok');
     const {data:blob,error}=await db.storage.from(STORAGE_BUCKET).download(path);
     if(error||!blob) throw new Error(error?.message||'PowerPoint-filen kunde inte hämtas.');
+    const previewBlob=await normalizePowerPointRunFormatting(blob);
 
     const overlay=document.createElement('div');
     overlay.id='pptxPreviewOverlay';
@@ -7237,9 +7275,10 @@ async function editDocument(doc) {
           : (slideIndex+1)+' / '+(viewer.slideCount||'?');
       });
       viewer.on('warning',warning=>console.warn('PowerPoint rendering warning:',warning));
-      await viewer.load(blob);
+      await viewer.load(previewBlob);
       if(!overlay.isConnected) return;
-      counter.textContent=(viewer.currentIndex+1)+' / '+viewer.slideCount;
+      const initialIndex = Number.isInteger(viewer.currentIndex) ? viewer.currentIndex : 0;
+      counter.textContent=(initialIndex+1)+' / '+(Number.isInteger(viewer.slideCount)?viewer.slideCount:'?');
       await markMeetingDocumentRead(doc.id);
     }catch(error){
       console.error('PowerPoint preview error:',error);
