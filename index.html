@@ -6537,6 +6537,7 @@ async function editDocument(doc) {
   // Excel-filer renderas i portalens egen visare. iOS Home Screen-webbappar
   // hanterar externa XLSX-öppningar/downloads inkonsekvent (ofta vit vy).
   let xlsxRendererPromise = null;
+  let excelJsRendererPromise = null;
 
   function isExcelDocument(doc) {
     const name = String(doc.file_name || doc.name || doc.display_name || '').toLowerCase();
@@ -6546,6 +6547,20 @@ async function editDocument(doc) {
   function isPowerPointDocument(doc) {
     const name = String(doc.file_name || doc.name || doc.display_name || '').toLowerCase();
     return /\.(pptx)$/.test(name);
+  }
+
+  function loadExcelJsRenderer() {
+    if(window.ExcelJS && window.ExcelJS.Workbook) return Promise.resolve(window.ExcelJS);
+    if(excelJsRendererPromise) return excelJsRendererPromise;
+    excelJsRendererPromise=new Promise((resolve,reject)=>{
+      const script=document.createElement('script');
+      script.src='https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js';
+      script.async=true;
+      script.onload=()=>window.ExcelJS?.Workbook?resolve(window.ExcelJS):reject(new Error('ExcelJS kunde inte initieras.'));
+      script.onerror=()=>reject(new Error('ExcelJS kunde inte hämtas.'));
+      document.head.appendChild(script);
+    }).catch(error=>{excelJsRendererPromise=null;throw error;});
+    return excelJsRendererPromise;
   }
 
   function loadXlsxRenderer() {
@@ -6668,14 +6683,185 @@ async function editDocument(doc) {
     if(workbook.SheetNames.length)showSheet(workbook.SheetNames[0]);
   }
 
+  function excelJsColor(color) {
+    if(!color) return '';
+    if(color.argb){
+      const value=String(color.argb).replace(/^#/,'').toUpperCase();
+      if(/^[0-9A-F]{8}$/.test(value)) return '#'+value.slice(2);
+      if(/^[0-9A-F]{6}$/.test(value)) return '#'+value;
+    }
+    if(color.rgb){
+      const value=String(color.rgb).replace(/^#/,'').toUpperCase();
+      if(/^[0-9A-F]{8}$/.test(value)) return '#'+value.slice(2);
+      if(/^[0-9A-F]{6}$/.test(value)) return '#'+value;
+    }
+    return '';
+  }
+
+  function excelJsValueText(cell) {
+    const value=cell?.value;
+    if(value===null||value===undefined) return '';
+    if(value instanceof Date) return value.toLocaleDateString('sv-SE');
+    if(typeof value==='object'){
+      if(Array.isArray(value.richText)) return value.richText.map(part=>part.text||'').join('');
+      if(value.text!==undefined) return String(value.text);
+      if(value.hyperlink) return String(value.text||value.hyperlink);
+      if(value.result!==undefined) return String(value.result??'');
+      if(value.error) return String(value.error);
+    }
+    return cell.text!==undefined?String(cell.text):String(value);
+  }
+
+  function applyExcelJsStyle(td,cell) {
+    const style=cell?.style||{};
+    const fill=style.fill||{};
+    if(fill.type==='pattern' && fill.pattern==='solid'){
+      const color=excelJsColor(fill.fgColor||fill.bgColor);
+      if(color) td.style.backgroundColor=color;
+    }
+    const font=style.font||{};
+    const fontColor=excelJsColor(font.color);
+    if(fontColor) td.style.color=fontColor;
+    if(font.bold) td.style.fontWeight='700';
+    if(font.italic) td.style.fontStyle='italic';
+    if(font.underline) td.style.textDecoration='underline';
+    if(font.strike) td.style.textDecoration='line-through';
+    if(font.size) td.style.fontSize=Math.max(8,Math.min(32,Number(font.size)))+'px';
+    if(font.name) td.style.fontFamily='"'+String(font.name).replace(/["\\]/g,'')+'",Arial,sans-serif';
+    const alignment=style.alignment||{};
+    if(['left','center','right','justify'].includes(alignment.horizontal)) td.style.textAlign=alignment.horizontal;
+    if(alignment.vertical==='middle') td.style.verticalAlign='middle';
+    else if(alignment.vertical==='top') td.style.verticalAlign='top';
+    if(alignment.wrapText) td.style.whiteSpace='pre-wrap';
+    const border=style.border||{};
+    for(const side of ['top','right','bottom','left']){
+      const edge=border[side];
+      if(!edge?.style) continue;
+      const color=excelJsColor(edge.color)||'#aab4bc';
+      const width=['medium','thick','double'].includes(edge.style)?2:1;
+      const line=String(edge.style).toLowerCase().includes('dash')?'dashed':String(edge.style).toLowerCase().includes('dot')?'dotted':'solid';
+      td.style['border'+side[0].toUpperCase()+side.slice(1)]=width+'px '+line+' '+color;
+    }
+    if(cell?.numFmt && typeof cell.value==='number' && window.XLSX?.SSF){
+      try{td.textContent=window.XLSX.SSF.format(cell.numFmt,cell.value);}catch(_){}
+    }
+  }
+
+  function renderExcelJsPreview(workbook,fileName,downloadCallback) {
+    closeExcelPreview();
+    const overlay=document.createElement('div');
+    overlay.id='excelPreviewOverlay';
+    overlay.style.cssText='position:fixed;inset:0;z-index:100000;background:rgba(15,25,35,.72);display:flex;align-items:center;justify-content:center;padding:10px;';
+    const panel=document.createElement('div');
+    panel.style.cssText='width:min(1200px,100%);height:min(92vh,900px);height:min(92dvh,900px);background:#fff;border-radius:14px;display:flex;flex-direction:column;overflow:hidden;color:#24313c;';
+    const header=document.createElement('div');
+    header.style.cssText='display:flex;gap:10px;align-items:center;justify-content:space-between;padding:12px 15px;border-bottom:1px solid #d9e1e7;flex:0 0 auto;';
+    const title=document.createElement('strong');title.textContent=fileName;title.style.cssText='min-width:0;overflow-wrap:anywhere;';
+    const actions=document.createElement('div');actions.style.cssText='display:flex;gap:8px;flex:0 0 auto;';
+    const download=document.createElement('button');download.type='button';download.textContent='Ladda ner';download.addEventListener('click',()=>downloadCallback?.());
+    const close=document.createElement('button');close.type='button';close.textContent='Stäng';close.addEventListener('click',closeExcelPreview);
+    actions.append(download,close);header.append(title,actions);
+    const tabs=document.createElement('div');tabs.style.cssText='display:flex;gap:6px;overflow-x:auto;padding:8px;border-bottom:1px solid #d9e1e7;flex:0 0 auto;';
+    const body=document.createElement('div');body.style.cssText='overflow:auto;flex:1;min-height:0;padding:8px;background:#f7f8fa;-webkit-overflow-scrolling:touch;';
+    const note=document.createElement('div');note.style.cssText='padding:8px 12px;color:#687783;font-size:13px;border-top:1px solid #d9e1e7;flex:0 0 auto;';
+    note.textContent='Excel visas med cellernas färger, teckenformat, kantlinjer och kolumnbredder där formatet stöds. Originalfilen och formler ändras inte.';
+    panel.append(header,tabs,body,note);overlay.appendChild(panel);document.body.appendChild(overlay);
+    overlay.addEventListener('click',event=>{if(event.target===overlay)closeExcelPreview();});
+    const esc=event=>{if(event.key==='Escape'&&overlay.isConnected){closeExcelPreview();document.removeEventListener('keydown',esc);}};
+    document.addEventListener('keydown',esc);
+
+    const showSheet=name=>{
+      body.innerHTML='';
+      tabs.querySelectorAll('button').forEach(button=>{
+        const active=button.dataset.sheet===name;
+        button.style.background=active?'#245b83':'#e5ebef';
+        button.style.color=active?'#fff':'#24313c';
+      });
+      const sheet=workbook.getWorksheet(name);
+      if(!sheet) return;
+      const rowCount=Math.min(sheet.rowCount||0,500);
+      const colCount=Math.min(sheet.actualColumnCount||sheet.columnCount||0,50);
+      const merges=new Map();
+      const covered=new Set();
+      const XLSX=window.XLSX;
+      (sheet.model?.merges||[]).forEach(range=>{
+        try{
+          const decoded=XLSX.utils.decode_range(range);
+          merges.set(decoded.s.r+':'+decoded.s.c,{rows:decoded.e.r-decoded.s.r+1,cols:decoded.e.c-decoded.s.c+1});
+          for(let r=decoded.s.r;r<=decoded.e.r;r++)for(let c=decoded.s.c;c<=decoded.e.c;c++){
+            if(r!==decoded.s.r||c!==decoded.s.c)covered.add(r+':'+c);
+          }
+        }catch(error){console.warn('Excel merge range skipped:',range,error);}
+      });
+      const table=document.createElement('table');
+      table.style.cssText='border-collapse:collapse;table-layout:fixed;width:max-content;min-width:100%;font-size:13px;background:#fff;';
+      const colgroup=document.createElement('colgroup');
+      for(let c=1;c<=colCount;c++){
+        const col=document.createElement('col');
+        const width=sheet.getColumn(c).width;
+        col.style.width=width?Math.max(42,Math.min(420,width*7))+'px':'110px';
+        colgroup.appendChild(col);
+      }
+      table.appendChild(colgroup);
+      for(let r=1;r<=rowCount;r++){
+        const row=sheet.getRow(r);
+        const tr=document.createElement('tr');
+        if(row.height) tr.style.height=Math.max(16,Math.min(160,row.height*96/72))+'px';
+        for(let c=1;c<=colCount;c++){
+          if(covered.has((r-1)+':'+(c-1))) continue;
+          const cell=row.getCell(c);
+          const merge=merges.get((r-1)+':'+(c-1));
+          const td=document.createElement('td');
+          td.textContent=excelJsValueText(cell);
+          td.style.cssText='border:1px solid #d5dce1;padding:5px 7px;min-width:42px;max-width:420px;overflow-wrap:anywhere;white-space:pre-wrap;vertical-align:middle;';
+          applyExcelJsStyle(td,cell);
+          if(merge){if(merge.cols>1)td.colSpan=merge.cols;if(merge.rows>1)td.rowSpan=merge.rows;}
+          if(!cell.value && !cell.style?.fill && !cell.style?.border && !cell.style?.font) td.style.backgroundColor='#fff';
+          tr.appendChild(td);
+        }
+        table.appendChild(tr);
+      }
+      body.appendChild(table);
+      if((sheet.rowCount||0)>500 || (sheet.actualColumnCount||0)>50){
+        const warning=document.createElement('p');
+        warning.textContent='Visningen är begränsad till 500 rader och 50 kolumner för att hålla iPadens visning responsiv.';
+        warning.style.cssText='color:#687783;padding:8px;';
+        body.appendChild(warning);
+      }
+    };
+    workbook.worksheets.forEach(sheet=>{
+      const button=document.createElement('button');
+      button.type='button';button.textContent=sheet.name;button.dataset.sheet=sheet.name;button.style.cssText='white-space:nowrap;';
+      button.addEventListener('click',()=>showSheet(sheet.name));tabs.appendChild(button);
+    });
+    if(workbook.worksheets.length) showSheet(workbook.worksheets[0].name);
+  }
+
   async function openExcelDocument(doc, path) {
     message('Hämtar Excel-filen för visning…','ok');
     const {data,error}=await db.storage.from(STORAGE_BUCKET).download(path);
     if(error||!data){message('Kunde inte hämta Excel-filen: '+(error?.message||'Okänt fel'),'error');return;}
     try{
-      const XLSX=await loadXlsxRenderer();
-      const workbook=XLSX.read(await data.arrayBuffer(),{type:'array',cellDates:true,cellStyles:true,cellNF:true});
-      renderExcelPreview(workbook,doc.display_name||doc.file_name||'Excel-dokument',()=>downloadOriginalDocument(doc,path));
+      const fileName=doc.display_name||doc.file_name||'Excel-dokument';
+      const extension=String(doc.file_name||doc.name||doc.display_name||'').toLowerCase();
+      if(/\\.xlsx$/.test(extension)){
+        try{
+          const ExcelJS=await loadExcelJsRenderer();
+          const workbook=new ExcelJS.Workbook();
+          await workbook.xlsx.load(await data.arrayBuffer());
+          renderExcelJsPreview(workbook,fileName,()=>downloadOriginalDocument(doc,path));
+        }catch(styleError){
+          console.warn('ExcelJS styled preview unavailable; using SheetJS fallback:',styleError);
+          const XLSX=await loadXlsxRenderer();
+          const workbook=XLSX.read(await data.arrayBuffer(),{type:'array',cellDates:true,cellNF:true});
+          renderExcelPreview(workbook,fileName,()=>downloadOriginalDocument(doc,path));
+          message('Excel öppnades i reservvisning. Viss formatering kan saknas.','ok');
+        }
+      }else{
+        const XLSX=await loadXlsxRenderer();
+        const workbook=XLSX.read(await data.arrayBuffer(),{type:'array',cellDates:true,cellNF:true});
+        renderExcelPreview(workbook,fileName,()=>downloadOriginalDocument(doc,path));
+      }
       await markMeetingDocumentRead(doc.id);
     }catch(err){
       console.error('Excel preview error:',err);
