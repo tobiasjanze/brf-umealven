@@ -7171,7 +7171,7 @@ async function editDocument(doc) {
     const JSZip = await loadJsZipReader();
     const zip = await JSZip.loadAsync(blob);
     const slideFiles = Object.keys(zip.files).filter(name =>
-      /^ppt\/slides\/slide\\d+\.xml$/.test(name) && !zip.files[name].dir
+      /^ppt\/slides\/slide\d+\.xml$/.test(name) && !zip.files[name].dir
     );
     const parser = new DOMParser();
     const serializer = new XMLSerializer();
