@@ -6058,6 +6058,53 @@ $('documentAgendaSection').addEventListener(
     });
   }, true);
 
+  async function deleteDocument(doc) {
+    if (!isAdminUser || !currentUser) {
+      message('Du saknar behörighet att ta bort dokument.', 'error');
+      return;
+    }
+    const displayName = doc.display_name || doc.file_name || 'dokumentet';
+    if (!confirm('Vill du ta bort "' + displayName + '"? Åtgärden kan inte ångras.')) return;
+
+    const generation = authGeneration;
+    const documentId = doc.id;
+    const path = storagePath(doc);
+
+    try {
+      // Remove read receipts first in case the database does not cascade them.
+      const { error: readsError } = await db
+        .from('meeting_document_reads')
+        .delete()
+        .eq('document_id', documentId);
+      if (readsError) throw readsError;
+
+      const { error: rowError } = await db
+        .from('meeting_documents')
+        .delete()
+        .eq('id', documentId);
+      if (rowError) throw rowError;
+
+      if (authGeneration !== generation || !currentUser) return;
+
+      let storageWarning = '';
+      if (path) {
+        const { error: storageError } = await db.storage
+          .from(STORAGE_BUCKET)
+          .remove([path]);
+        if (storageError) {
+          console.error('Meeting document storage cleanup failed:', storageError);
+          storageWarning = ' Dokumentposten är borttagen, men lagringsfilen kunde inte raderas: ' + storageError.message;
+        }
+      }
+
+      await loadDocuments();
+      message('Dokumentet har tagits bort.' + storageWarning, storageWarning ? 'error' : 'ok');
+    } catch (error) {
+      console.error('Meeting document delete error:', error);
+      message('Dokumentet kunde inte tas bort: ' + (error?.message || 'Okänt fel'), 'error');
+    }
+  }
+
   async function loadDocuments() {
     const generation = authGeneration;
     const userId = currentUser && currentUser.id;
@@ -7176,28 +7223,55 @@ async function editDocument(doc) {
     const parser = new DOMParser();
     const serializer = new XMLSerializer();
     const ns = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+
     for (const name of slideFiles) {
       const file = zip.file(name);
       const xml = await file.async('text');
       const docXml = parser.parseFromString(xml, 'application/xml');
       if (docXml.getElementsByTagName('parsererror').length) continue;
+
       const paragraphs = Array.from(docXml.getElementsByTagNameNS(ns, 'p'));
       for (const paragraph of paragraphs) {
         const pPr = Array.from(paragraph.children).find(node => node.localName === 'pPr');
         const defaultRun = pPr && Array.from(pPr.children).find(node => node.localName === 'defRPr');
         if (!defaultRun) continue;
+
         for (const run of Array.from(paragraph.children).filter(node =>
           node.localName === 'r' || node.localName === 'fld'
         )) {
-          const hasRunProps = Array.from(run.children).some(node => node.localName === 'rPr');
-          if (hasRunProps) continue;
-          const runProps = defaultRun.cloneNode(true);
-          run.insertBefore(runProps, run.firstChild);
+          let runProps = Array.from(run.children).find(node => node.localName === 'rPr');
+          if (!runProps) {
+            runProps = defaultRun.cloneNode(true);
+            runProps = docXml.createElementNS(ns, 'a:rPr');
+            for (const attr of Array.from(defaultRun.attributes)) {
+              runProps.setAttribute(attr.name, attr.value);
+            }
+            for (const child of Array.from(defaultRun.children)) {
+              runProps.appendChild(child.cloneNode(true));
+            }
+            run.insertBefore(runProps, run.firstChild);
+            continue;
+          }
+
+          // Keep explicit run formatting, but inherit paragraph default colour
+          // when the run itself does not define a fill.
+          const hasFill = Array.from(runProps.children).some(node =>
+            ['solidFill','gradFill','blipFill','noFill','grpFill','pattFill'].includes(node.localName)
+          );
+          if (!hasFill) {
+            const defaultFill = Array.from(defaultRun.children).find(node =>
+              ['solidFill','gradFill','blipFill','noFill','grpFill','pattFill'].includes(node.localName)
+            );
+            if (defaultFill) runProps.appendChild(defaultFill.cloneNode(true));
+          }
         }
       }
       zip.file(name, serializer.serializeToString(docXml));
     }
-    return zip.generateAsync({type:'blob',mimeType:'application/vnd.openxmlformats-officedocument.presentationml.presentation'});
+    return zip.generateAsync({
+      type:'blob',
+      mimeType:'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+    });
   }
 
   async function openPowerPointDocument(doc,path) {
