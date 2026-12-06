@@ -6783,13 +6783,16 @@ async function editDocument(doc) {
       const colCount=Math.min(sheet.actualColumnCount||sheet.columnCount||0,50);
       const merges=new Map();
       const covered=new Set();
-      const XLSX=window.XLSX;
+      const columnNumber=letters=>letters.toUpperCase().split('').reduce((value,char)=>value*26+char.charCodeAt(0)-64,0);
       (sheet.model?.merges||[]).forEach(range=>{
         try{
-          const decoded=XLSX.utils.decode_range(range);
-          merges.set(decoded.s.r+':'+decoded.s.c,{rows:decoded.e.r-decoded.s.r+1,cols:decoded.e.c-decoded.s.c+1});
-          for(let r=decoded.s.r;r<=decoded.e.r;r++)for(let c=decoded.s.c;c<=decoded.e.c;c++){
-            if(r!==decoded.s.r||c!==decoded.s.c)covered.add(r+':'+c);
+          const match=String(range).match(/^([A-Z]+)(\\d+):([A-Z]+)(\\d+)$/i);
+          if(!match) return;
+          const startRow=Number(match[2])-1,endRow=Number(match[4])-1;
+          const startCol=columnNumber(match[1])-1,endCol=columnNumber(match[3])-1;
+          merges.set(startRow+':'+startCol,{rows:endRow-startRow+1,cols:endCol-startCol+1});
+          for(let r=startRow;r<=endRow;r++)for(let c=startCol;c<=endCol;c++){
+            if(r!==startRow||c!==startCol)covered.add(r+':'+c);
           }
         }catch(error){console.warn('Excel merge range skipped:',range,error);}
       });
