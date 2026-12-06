@@ -7228,8 +7228,13 @@ async function editDocument(doc) {
         try{viewer.toggleFullscreen();}
         catch(error){console.warn('Fullscreen is not available in this browser:',error);}
       });
-      viewer.on('slidechange',index=>{
-        counter.textContent=(Number(index)+1)+' / '+(viewer.slideCount||'?');
+      viewer.on('slidechange',event=>{
+        const slideIndex = Number.isInteger(event?.index)
+          ? event.index
+          : (Number.isInteger(viewer.currentIndex) ? viewer.currentIndex : null);
+        counter.textContent = slideIndex === null
+          ? '— / '+(viewer.slideCount||'?')
+          : (slideIndex+1)+' / '+(viewer.slideCount||'?');
       });
       viewer.on('warning',warning=>console.warn('PowerPoint rendering warning:',warning));
       await viewer.load(blob);
