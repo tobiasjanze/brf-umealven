@@ -6629,26 +6629,52 @@ async function editDocument(doc) {
   // Gemensam skärmläsare för PDF, bilder, Word och text. Utskrift lämnas orörd.
   let mammothReaderPromise = null;
   let docxPreviewReaderPromise = null;
+  let jsZipReaderPromise = null;
   let pdfJsReaderPromise = null;
 
-  // DOCX visas med sidlayout i stället för att förenklas till löpande HTML.
-  // Versionen är låst för att undvika oväntade ändringar från ett flytande CDN-paket.
-  function loadDocxPreviewReader() {
-    if (window.docx && typeof window.docx.renderAsync === 'function') {
-      return Promise.resolve(window.docx);
-    }
-    if (docxPreviewReaderPromise) return docxPreviewReaderPromise;
-    docxPreviewReaderPromise = new Promise((resolve,reject)=>{
+  function loadReaderScript(src, label, check) {
+    return new Promise((resolve,reject)=>{
       const script=document.createElement('script');
-      script.src='https://cdn.jsdelivr.net/npm/docx-preview@0.4.1/dist/docx-preview.min.js';
+      script.src=src;
       script.async=true;
       script.onload=()=>{
-        if(window.docx && typeof window.docx.renderAsync === 'function') resolve(window.docx);
-        else reject(new Error('Word-renderaren kunde inte startas.'));
+        try{
+          if(check()) resolve();
+          else reject(new Error(label+' laddades men kunde inte initieras.'));
+        }catch(error){reject(error);}
       };
-      script.onerror=()=>reject(new Error('Word-renderaren kunde inte hämtas.'));
+      script.onerror=()=>reject(new Error(label+' kunde inte hämtas från CDN.'));
       document.head.appendChild(script);
-    }).catch(error=>{
+    });
+  }
+
+  // DOCX-preview kräver JSZip som global dependency innan docx-preview laddas.
+  // Båda biblioteken är versionslåsta för stabil och reproducerbar laddning.
+  function loadJsZipReader() {
+    if(window.JSZip) return Promise.resolve(window.JSZip);
+    if(jsZipReaderPromise) return jsZipReaderPromise;
+    jsZipReaderPromise=loadReaderScript(
+      'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js',
+      'JSZip',
+      ()=>!!window.JSZip
+    ).then(()=>window.JSZip).catch(error=>{
+      jsZipReaderPromise=null;
+      throw error;
+    });
+    return jsZipReaderPromise;
+  }
+
+  // DOCX visas med sidindelning och dokumentets egna stilar.
+  function loadDocxPreviewReader() {
+    if(window.docx && typeof window.docx.renderAsync === 'function') {
+      return Promise.resolve(window.docx);
+    }
+    if(docxPreviewReaderPromise) return docxPreviewReaderPromise;
+    docxPreviewReaderPromise=loadJsZipReader().then(()=>loadReaderScript(
+      'https://cdn.jsdelivr.net/npm/docx-preview@0.4.1/dist/docx-preview.min.js',
+      'Word-renderaren',
+      ()=>!!(window.docx && typeof window.docx.renderAsync === 'function')
+    )).then(()=>window.docx).catch(error=>{
       docxPreviewReaderPromise=null;
       throw error;
     });
@@ -6884,7 +6910,6 @@ async function editDocument(doc) {
             ignoreWidth:false,
             ignoreHeight:false,
             ignoreFonts:false,
-            breakPages:true,
             ignoreLastRenderedPageBreak:false,
             renderHeaders:true,
             renderFooters:true,
