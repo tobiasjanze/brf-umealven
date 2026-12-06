@@ -7040,7 +7040,11 @@ async function editDocument(doc) {
   async function openDocument(doc) {
     const path=storagePath(doc);
     if(!path){message('Dokumentet saknar sökväg till lagringsfilen.','error');return;}
-    if(isPowerPointDocument(doc)){await openPowerPointDocument(doc,path);return;}
+    if(isPowerPointDocument(doc)){
+      try{await openPowerPointDocument(doc,path);}
+      catch(error){console.error('PowerPoint open failed:',error);message('PowerPoint kunde inte öppnas. '+(error?.message||'Du kan fortfarande ladda ner originalfilen.'),'error');}
+      return;
+    }
     if(isExcelDocument(doc)){await openExcelDocument(doc,path);return;}
     const name=String(doc.file_name||doc.name||doc.display_name||'').toLowerCase();
     const title=doc.display_name||doc.file_name||'Dokument';
