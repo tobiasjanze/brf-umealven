@@ -6786,7 +6786,7 @@ async function editDocument(doc) {
       const columnNumber=letters=>letters.toUpperCase().split('').reduce((value,char)=>value*26+char.charCodeAt(0)-64,0);
       (sheet.model?.merges||[]).forEach(range=>{
         try{
-          const match=String(range).match(/^([A-Z]+)(\\d+):([A-Z]+)(\\d+)$/i);
+          const match=String(range).match(/^([A-Z]+)([0-9]+):([A-Z]+)([0-9]+)$/i);
           if(!match) return;
           const startRow=Number(match[2])-1,endRow=Number(match[4])-1;
           const startCol=columnNumber(match[1])-1,endCol=columnNumber(match[3])-1;
@@ -6847,7 +6847,7 @@ async function editDocument(doc) {
     try{
       const fileName=doc.display_name||doc.file_name||'Excel-dokument';
       const extension=String(doc.file_name||doc.name||doc.display_name||'').toLowerCase();
-      if(/\\.xlsx$/.test(extension)){
+      if(/\.xlsx$/.test(extension)){
         try{
           const ExcelJS=await loadExcelJsRenderer();
           const workbook=new ExcelJS.Workbook();
