@@ -6685,17 +6685,38 @@ async function editDocument(doc) {
 
   function excelJsColor(color) {
     if(!color) return '';
-    if(color.argb){
-      const value=String(color.argb).replace(/^#/,'').toUpperCase();
-      if(/^[0-9A-F]{8}$/.test(value)) return '#'+value.slice(2);
-      if(/^[0-9A-F]{6}$/.test(value)) return '#'+value;
+    let hex='';
+    if(color.argb) hex=String(color.argb).replace(/^#/,'').toUpperCase();
+    else if(color.rgb) hex=String(color.rgb).replace(/^#/,'').toUpperCase();
+    else if(color.theme!==undefined){
+      const theme=['FFFFFF','000000','E7E6E6','44546A','4472C4','ED7D31','A5A5A5','FFC000','5B9BD5','70AD47','0563C1','954F72'];
+      hex=theme[Number(color.theme)]||'';
+      if(hex && Number(color.tint)){
+        const tint=Math.max(-1,Math.min(1,Number(color.tint)));
+        const channels=hex.match(/.{2}/g).map(part=>parseInt(part,16));
+        hex=channels.map(channel=>Math.round(tint<0?channel*(1+tint):channel+(255-channel)*tint).toString(16).padStart(2,'0')).join('').toUpperCase();
+      }
     }
-    if(color.rgb){
-      const value=String(color.rgb).replace(/^#/,'').toUpperCase();
-      if(/^[0-9A-F]{8}$/.test(value)) return '#'+value.slice(2);
-      if(/^[0-9A-F]{6}$/.test(value)) return '#'+value;
-    }
+    if(/^[0-9A-F]{8}$/.test(hex)) return '#'+hex.slice(2);
+    if(/^[0-9A-F]{6}$/.test(hex)) return '#'+hex;
     return '';
+  }
+
+  function excelJsFormattedNumber(value,numFmt) {
+    if(typeof value!=='number'||!Number.isFinite(value)||!numFmt||numFmt==='General') return null;
+    const format=String(numFmt).split(';')[0];
+    const percent=format.includes('%');
+    const decimalPart=(format.split('.')[1]||'').replace(/[^0#]/g,'');
+    const decimals=decimalPart.length;
+    const grouping=/[, ]/.test(format.split('.')[0]);
+    try{
+      return new Intl.NumberFormat('sv-SE',{
+        style:percent?'percent':'decimal',
+        useGrouping:grouping,
+        minimumFractionDigits:decimals,
+        maximumFractionDigits:decimals
+      }).format(value);
+    }catch(_){return null;}
   }
 
   function excelJsValueText(cell) {
@@ -6742,8 +6763,11 @@ async function editDocument(doc) {
       const line=String(edge.style).toLowerCase().includes('dash')?'dashed':String(edge.style).toLowerCase().includes('dot')?'dotted':'solid';
       td.style['border'+side[0].toUpperCase()+side.slice(1)]=width+'px '+line+' '+color;
     }
-    if(cell?.numFmt && typeof cell.value==='number' && window.XLSX?.SSF){
-      try{td.textContent=window.XLSX.SSF.format(cell.numFmt,cell.value);}catch(_){}
+    const rawValue=cell?.value;
+    const numericValue=typeof rawValue==='number'?rawValue:(rawValue&&typeof rawValue==='object'&&typeof rawValue.result==='number'?rawValue.result:null);
+    if(numericValue!==null){
+      const formatted=excelJsFormattedNumber(numericValue,cell.numFmt);
+      if(formatted!==null) td.textContent=formatted;
     }
   }
 
