@@ -6628,7 +6628,32 @@ async function editDocument(doc) {
 
   // Gemensam skärmläsare för PDF, bilder, Word och text. Utskrift lämnas orörd.
   let mammothReaderPromise = null;
+  let docxPreviewReaderPromise = null;
   let pdfJsReaderPromise = null;
+
+  // DOCX visas med sidlayout i stället för att förenklas till löpande HTML.
+  // Versionen är låst för att undvika oväntade ändringar från ett flytande CDN-paket.
+  function loadDocxPreviewReader() {
+    if (window.docx && typeof window.docx.renderAsync === 'function') {
+      return Promise.resolve(window.docx);
+    }
+    if (docxPreviewReaderPromise) return docxPreviewReaderPromise;
+    docxPreviewReaderPromise = new Promise((resolve,reject)=>{
+      const script=document.createElement('script');
+      script.src='https://cdn.jsdelivr.net/npm/docx-preview@0.4.1/dist/docx-preview.min.js';
+      script.async=true;
+      script.onload=()=>{
+        if(window.docx && typeof window.docx.renderAsync === 'function') resolve(window.docx);
+        else reject(new Error('Word-renderaren kunde inte startas.'));
+      };
+      script.onerror=()=>reject(new Error('Word-renderaren kunde inte hämtas.'));
+      document.head.appendChild(script);
+    }).catch(error=>{
+      docxPreviewReaderPromise=null;
+      throw error;
+    });
+    return docxPreviewReaderPromise;
+  }
 
   function loadMammothReader() {
     if (window.mammoth) return Promise.resolve(window.mammoth);
@@ -6837,14 +6862,55 @@ async function editDocument(doc) {
       }else if(/\.(docx)$/.test(name)){
         const {data:blob,error}=await db.storage.from(STORAGE_BUCKET).download(path);
         if(error||!blob)throw new Error(error?.message||'Word-filen kunde inte hämtas.');
-        const mammoth=await loadMammothReader();
-        const result=await mammoth.convertToHtml({arrayBuffer:await blob.arrayBuffer()});
-        const article=document.createElement('article');
-        article.style.cssText='font-family:Arial,sans-serif;line-height:1.55;color:#24313c;padding:clamp(16px,4vw,30px);max-width:1000px;margin:auto;background:white;overflow-wrap:anywhere;';
-        article.innerHTML=result.value;
-        article.querySelectorAll('img').forEach(img=>img.style.maxWidth='100%');
-        article.querySelectorAll('table').forEach(t=>{t.style.cssText='border-collapse:collapse;width:100%;max-width:100%;overflow:auto;';});
-        openGenericDocumentReader(title,article,'Word visas i läsläge. Formatering kan skilja sig från originalet. Utskrift via portalens separata utskriftsfunktion.',()=>downloadOriginalDocument(doc,path));
+        const preview=document.createElement('div');
+        preview.className='brf-docx-preview';
+        preview.style.cssText='min-height:100%;padding:16px 10px 28px;overflow:auto;background:#eef1f4;';
+
+        const previewStyles=document.createElement('style');
+        previewStyles.textContent=`
+          .brf-docx-preview .docx-wrapper{background:transparent!important;padding:0!important;}
+          .brf-docx-preview .docx{margin:0 auto 18px!important;box-shadow:0 2px 10px rgba(20,35,50,.16);}
+          .brf-docx-preview .docx table{max-width:100%;}
+          .brf-docx-preview img{max-width:100%;height:auto;}
+        `;
+        preview.appendChild(previewStyles);
+
+        let previewNote='Word visas med sidindelning och dokumentets inbyggda formatering. Mindre skillnader kan förekomma jämfört med Microsoft Word.';
+        try{
+          const renderer=await loadDocxPreviewReader();
+          await renderer.renderAsync(blob,preview,null,{
+            className:'brf-docx',
+            inWrapper:true,
+            ignoreWidth:false,
+            ignoreHeight:false,
+            ignoreFonts:false,
+            breakPages:true,
+            ignoreLastRenderedPageBreak:false,
+            renderHeaders:true,
+            renderFooters:true,
+            renderFootnotes:true,
+            renderEndnotes:true,
+            renderComments:false,
+            renderChanges:false,
+            renderAltChunks:false,
+            useBase64URL:true,
+            experimental:true,
+            debug:false
+          });
+        }catch(renderError){
+          console.warn('DOCX layout preview unavailable; using accessible text fallback:',renderError);
+          preview.replaceChildren();
+          const mammoth=await loadMammothReader();
+          const result=await mammoth.convertToHtml({arrayBuffer:await blob.arrayBuffer()});
+          const article=document.createElement('article');
+          article.style.cssText='font-family:Arial,sans-serif;line-height:1.55;color:#24313c;padding:clamp(16px,4vw,30px);max-width:1000px;margin:auto;background:white;overflow-wrap:anywhere;';
+          article.innerHTML=result.value;
+          article.querySelectorAll('img').forEach(img=>img.style.maxWidth='100%');
+          article.querySelectorAll('table').forEach(table=>{table.style.cssText='border-collapse:collapse;width:100%;max-width:100%;';});
+          preview.appendChild(article);
+          previewNote='Förenklad Word-visning används eftersom sidlayouten inte kunde läsas in. Ladda ner originalfilen för fullständig formatering.';
+        }
+        openGenericDocumentReader(title,preview,previewNote+' Utskrift via portalens separata utskriftsfunktion.',()=>downloadOriginalDocument(doc,path));
       }else if(/\.(txt|csv|log|md)$/.test(name)){
         const {data:blob,error}=await db.storage.from(STORAGE_BUCKET).download(path);
         if(error||!blob)throw new Error(error?.message||'Textfilen kunde inte hämtas.');
