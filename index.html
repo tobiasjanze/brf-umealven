@@ -6543,6 +6543,11 @@ async function editDocument(doc) {
     return /\.(xlsx|xls|xlsm|xlsb|ods)$/.test(name);
   }
 
+  function isPowerPointDocument(doc) {
+    const name = String(doc.file_name || doc.name || doc.display_name || '').toLowerCase();
+    return /\.(pptx)$/.test(name);
+  }
+
   function loadXlsxRenderer() {
     if (window.XLSX) return Promise.resolve(window.XLSX);
     if (xlsxRendererPromise) return xlsxRendererPromise;
@@ -6559,6 +6564,51 @@ async function editDocument(doc) {
 
   function closeExcelPreview() {
     document.getElementById('excelPreviewOverlay')?.remove();
+  }
+
+  function excelColorToCss(color) {
+    if(!color) return '';
+    if(typeof color==='string'){
+      const value=color.replace(/^#/,'').toUpperCase();
+      return /^[0-9A-F]{6}$/.test(value)?'#'+value:'';
+    }
+    if(color.rgb){
+      const value=String(color.rgb).replace(/^#/,'').toUpperCase();
+      if(/^[0-9A-F]{8}$/.test(value)) return '#'+value.slice(2);
+      if(/^[0-9A-F]{6}$/.test(value)) return '#'+value;
+    }
+    return '';
+  }
+
+  function applyExcelCellStyle(td, cell) {
+    const style=cell?.s;
+    if(!style) return;
+    const fill=style.fill||{};
+    const fillColor=excelColorToCss(fill.fgColor||fill.bgColor);
+    if(fillColor && fill.patternType!=='none') td.style.backgroundColor=fillColor;
+    const font=style.font||{};
+    const fontColor=excelColorToCss(font.color);
+    if(fontColor) td.style.color=fontColor;
+    if(font.bold) td.style.fontWeight='700';
+    if(font.italic) td.style.fontStyle='italic';
+    if(font.underline) td.style.textDecoration='underline';
+    if(font.strike) td.style.textDecoration='line-through';
+    if(font.sz && Number.isFinite(Number(font.sz))) td.style.fontSize=Math.max(8,Math.min(32,Number(font.sz)))+'px';
+    if(font.name) td.style.fontFamily='"'+String(font.name).replace(/["\\]/g,'')+'",Arial,sans-serif';
+    const alignment=style.alignment||{};
+    if(['left','center','right','justify'].includes(alignment.horizontal)) td.style.textAlign=alignment.horizontal;
+    if(alignment.vertical==='center') td.style.verticalAlign='middle';
+    else if(alignment.vertical==='top') td.style.verticalAlign='top';
+    if(alignment.wrapText) td.style.whiteSpace='pre-wrap';
+    const border=style.border||{};
+    for(const side of ['top','right','bottom','left']){
+      const edge=border[side];
+      if(!edge) continue;
+      const color=excelColorToCss(edge.color)||'#9aa6af';
+      const width=['medium','thick','double'].includes(edge.style)?2:1;
+      const line=edge.style==='dashed'?'dashed':edge.style==='dotted'?'dotted':'solid';
+      td.style['border'+side[0].toUpperCase()+side.slice(1)]=width+'px '+line+' '+color;
+    }
   }
 
   function renderExcelPreview(workbook, fileName, downloadCallback) {
@@ -6594,9 +6644,16 @@ async function editDocument(doc) {
         const tr=document.createElement('tr');
         const row=rows[ri]||[];
         for(let ci=0;ci<maxCols;ci++){
-          const td=document.createElement(ri===0?'th':'td');
+          const td=document.createElement('td');
           td.textContent=String(row[ci]??'');
           td.style.cssText='border:1px solid #d9e1e7;padding:5px 7px;white-space:pre-wrap;min-width:55px;max-width:260px;overflow-wrap:anywhere;'+(ri===0?'background:#eaf1f5;font-weight:700;position:sticky;top:0;':'');
+          const address=window.XLSX.utils.encode_cell({r:ri,c:ci});
+          applyExcelCellStyle(td,sheet[address]);
+          const column=sheet['!cols']?.[ci];
+          if(column){
+            const width=column.wpx||(column.wch?column.wch*7:column.width?column.width*7:0);
+            if(width>0) td.style.width=Math.max(45,Math.min(420,width))+'px';
+          }
           tr.appendChild(td);
         }
         table.appendChild(tr);
@@ -6617,7 +6674,7 @@ async function editDocument(doc) {
     if(error||!data){message('Kunde inte hämta Excel-filen: '+(error?.message||'Okänt fel'),'error');return;}
     try{
       const XLSX=await loadXlsxRenderer();
-      const workbook=XLSX.read(await data.arrayBuffer(),{type:'array',cellDates:true});
+      const workbook=XLSX.read(await data.arrayBuffer(),{type:'array',cellDates:true,cellStyles:true,cellNF:true});
       renderExcelPreview(workbook,doc.display_name||doc.file_name||'Excel-dokument',()=>downloadOriginalDocument(doc,path));
       await markMeetingDocumentRead(doc.id);
     }catch(err){
@@ -6630,6 +6687,7 @@ async function editDocument(doc) {
   let mammothReaderPromise = null;
   let docxPreviewReaderPromise = null;
   let jsZipReaderPromise = null;
+  let pptxViewerPromise = null;
   let pdfJsReaderPromise = null;
 
   function loadReaderScript(src, label, check) {
@@ -6679,6 +6737,20 @@ async function editDocument(doc) {
       throw error;
     });
     return docxPreviewReaderPromise;
+  }
+
+  function loadPptxViewer() {
+    if(window.PPTXjs && typeof window.PPTXjs.PptxViewer==='function') return Promise.resolve(window.PPTXjs);
+    if(pptxViewerPromise) return pptxViewerPromise;
+    pptxViewerPromise=loadReaderScript(
+      'https://cdn.jsdelivr.net/npm/@meshesha/pptxjs@2.0.0/dist/pptxjs.umd.min.js',
+      'PowerPoint-visaren',
+      ()=>!!(window.PPTXjs && typeof window.PPTXjs.PptxViewer==='function')
+    ).then(()=>window.PPTXjs).catch(error=>{
+      pptxViewerPromise=null;
+      throw error;
+    });
+    return pptxViewerPromise;
   }
 
   function loadMammothReader() {
@@ -6865,9 +6937,110 @@ async function editDocument(doc) {
     label.textContent='100%';
   }
 
+  let activePptxViewer=null;
+  let activePptxOverlay=null;
+  let activePptxKeyHandler=null;
+
+  function closePowerPointPreview() {
+    if(activePptxKeyHandler) document.removeEventListener('keydown',activePptxKeyHandler);
+    activePptxKeyHandler=null;
+    try{activePptxViewer?.destroy?.();}catch(error){console.warn('PowerPoint viewer cleanup:',error);}
+    activePptxViewer=null;
+    activePptxOverlay?.remove();
+    activePptxOverlay=null;
+  }
+
+  async function openPowerPointDocument(doc,path) {
+    closePowerPointPreview();
+    message('Hämtar PowerPoint-presentationen…','ok');
+    const {data:blob,error}=await db.storage.from(STORAGE_BUCKET).download(path);
+    if(error||!blob) throw new Error(error?.message||'PowerPoint-filen kunde inte hämtas.');
+
+    const overlay=document.createElement('div');
+    overlay.id='pptxPreviewOverlay';
+    overlay.style.cssText='position:fixed;inset:0;z-index:100000;background:rgba(15,25,35,.76);display:flex;align-items:center;justify-content:center;padding:10px;';
+    activePptxOverlay=overlay;
+    const panel=document.createElement('div');
+    panel.style.cssText='width:min(1280px,100%);height:min(94vh,960px);height:min(94dvh,960px);background:#fff;border-radius:14px;display:flex;flex-direction:column;overflow:hidden;color:#24313c;min-height:0;';
+    const header=document.createElement('div');
+    header.style.cssText='display:flex;gap:10px;align-items:center;justify-content:space-between;padding:11px 14px;border-bottom:1px solid #d9e1e7;flex:0 0 auto;';
+    const title=document.createElement('strong');
+    title.textContent=doc.display_name||doc.file_name||'PowerPoint';
+    title.style.cssText='min-width:0;overflow-wrap:anywhere;';
+    const actions=document.createElement('div');
+    actions.style.cssText='display:flex;gap:8px;align-items:center;flex:0 0 auto;';
+    const download=document.createElement('button');
+    download.type='button';download.textContent='Ladda ner';
+    download.addEventListener('click',()=>downloadOriginalDocument(doc,path));
+    const close=document.createElement('button');
+    close.type='button';close.textContent='Stäng';
+    close.addEventListener('click',closePowerPointPreview);
+    actions.append(download,close);header.append(title,actions);
+
+    const toolbar=document.createElement('div');
+    toolbar.style.cssText='display:flex;align-items:center;justify-content:center;gap:10px;padding:8px;border-bottom:1px solid #d9e1e7;background:#f7f9fa;flex:0 0 auto;flex-wrap:wrap;';
+    const previous=document.createElement('button');previous.type='button';previous.textContent='‹ Föregående';
+    const counter=document.createElement('span');counter.textContent='Laddar presentation…';counter.style.cssText='min-width:100px;text-align:center;font-weight:600;';
+    const next=document.createElement('button');next.type='button';next.textContent='Nästa ›';
+    const fullscreen=document.createElement('button');fullscreen.type='button';fullscreen.textContent='Helskärm';
+    toolbar.append(previous,counter,next,fullscreen);
+
+    const stage=document.createElement('div');
+    stage.style.cssText='flex:1;min-height:0;overflow:auto;background:#343a40;position:relative;-webkit-overflow-scrolling:touch;';
+    const mount=document.createElement('div');
+    mount.id='brfPowerPointViewerMount';
+    mount.style.cssText='width:100%;height:100%;min-height:320px;overflow:auto;';
+    stage.appendChild(mount);
+    const note=document.createElement('div');
+    note.textContent='PowerPoint visas i portalens presentationsläge. Vissa avancerade animationer och övergångar kan skilja sig från Microsoft PowerPoint.';
+    note.style.cssText='padding:7px 11px;color:#687783;font-size:12px;border-top:1px solid #d9e1e7;flex:0 0 auto;';
+    panel.append(header,toolbar,stage,note);overlay.appendChild(panel);document.body.appendChild(overlay);
+    overlay.addEventListener('click',event=>{if(event.target===overlay)closePowerPointPreview();});
+    activePptxKeyHandler=event=>{if(event.key==='Escape'&&activePptxOverlay)closePowerPointPreview();};
+    document.addEventListener('keydown',activePptxKeyHandler);
+
+    try{
+      const library=await loadPptxViewer();
+      if(!overlay.isConnected) return;
+      const viewer=new library.PptxViewer('#brfPowerPointViewerMount',{
+        mode:'slideshow',
+        scale:'contain',
+        keyboard:true,
+        slideshow:{nav:false,showSlideNumber:false,background:'#343a40',transition:'none'}
+      });
+      activePptxViewer=viewer;
+      previous.addEventListener('click',()=>viewer.prev());
+      next.addEventListener('click',()=>viewer.next());
+      fullscreen.addEventListener('click',()=>{
+        try{viewer.toggleFullscreen();}
+        catch(error){console.warn('Fullscreen is not available in this browser:',error);}
+      });
+      viewer.on('slidechange',index=>{
+        counter.textContent=(Number(index)+1)+' / '+(viewer.slideCount||'?');
+      });
+      viewer.on('warning',warning=>console.warn('PowerPoint rendering warning:',warning));
+      await viewer.load(blob);
+      if(!overlay.isConnected) return;
+      counter.textContent=(viewer.currentIndex+1)+' / '+viewer.slideCount;
+      await markMeetingDocumentRead(doc.id);
+    }catch(error){
+      console.error('PowerPoint preview error:',error);
+      if(overlay.isConnected){
+        stage.innerHTML='';
+        const errorBox=document.createElement('div');
+        errorBox.style.cssText='margin:24px auto;max-width:680px;padding:18px;background:white;border-radius:12px;color:#24313c;';
+        errorBox.textContent='Presentationen kunde inte visas. Du kan fortfarande ladda ner originalfilen. '+(error?.message||'');
+        stage.appendChild(errorBox);
+        counter.textContent='Kunde inte läsa presentationen';
+      }
+      throw error;
+    }
+  }
+
   async function openDocument(doc) {
     const path=storagePath(doc);
     if(!path){message('Dokumentet saknar sökväg till lagringsfilen.','error');return;}
+    if(isPowerPointDocument(doc)){await openPowerPointDocument(doc,path);return;}
     if(isExcelDocument(doc)){await openExcelDocument(doc,path);return;}
     const name=String(doc.file_name||doc.name||doc.display_name||'').toLowerCase();
     const title=doc.display_name||doc.file_name||'Dokument';
