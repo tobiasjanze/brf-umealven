@@ -5426,6 +5426,7 @@ async function loadMinutes(meetingId) {
   renderMinutesActions();
   applyRolePermissions();
   await loadPreviousMinutesActions(meetingId);
+  applyRolePermissions();
 }
 
 
@@ -10028,7 +10029,7 @@ $('sendMeetingInvitation')?.addEventListener('click', async () => {
     $('saveMinutes').classList.toggle('hidden', !admin || minutesArchived);
     document.querySelectorAll('#minutesFields textarea, #migratedMinutes, #minutesWriterCustom, #minutesChairCustom, #minutesReviewerCustom').forEach(field => {
       field.readOnly = !admin || minutesArchived;
-      field.setAttribute('aria-readonly', String(!admin));
+      field.setAttribute('aria-readonly', String(!admin || minutesArchived));
     });
     ['minutesWriter','minutesChair','minutesReviewer'].forEach(id => { $(id).disabled = !admin || minutesArchived; });
     ['minutesWriterCustom','minutesChairCustom','minutesReviewerCustom'].forEach(id => { $(id).disabled = !admin || minutesArchived; });
