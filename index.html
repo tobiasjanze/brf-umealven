@@ -10203,36 +10203,51 @@ async function loadUserRole(user) {
 <script>
 (function navAutoHideAcrossDevices(){
  const nav=document.getElementById('appNav');if(!nav)return;
- let timer=null,lastY=window.scrollY||0,accum=0;
+ let lastY=window.scrollY||0,direction=0,accum=0,intentUntil=0;
  const active=()=>!nav.classList.contains('hidden');
- const mobile=()=>window.matchMedia('(max-width:1400px)').matches;
- const cancel=()=>{if(timer){clearTimeout(timer);timer=null;}};
  const timerElements=()=>[document.getElementById('meetingTimerLauncher'),document.getElementById('meetingTimerWidget')].filter(Boolean);
- const syncTimerVisibility=()=>{const concealed=nav.classList.contains('nav-auto-hidden')||nav.classList.contains('mobile-nav-idle')||nav.classList.contains('hidden');timerElements().forEach(el=>el.classList.toggle('timer-nav-hidden',concealed));};
+ const syncTimerVisibility=()=>{
+   const concealed=nav.classList.contains('nav-auto-hidden')||nav.classList.contains('mobile-nav-idle')||nav.classList.contains('hidden');
+   timerElements().forEach(el=>el.classList.toggle('timer-nav-hidden',concealed));
+ };
  const show=()=>{if(active())nav.classList.remove('nav-auto-hidden','mobile-nav-idle');syncTimerVisibility();};
  const hide=()=>{if(active())nav.classList.add('nav-auto-hidden');syncTimerVisibility();};
- const timerReveal=()=>{if(!active()||mobile())return;show();cancel();timer=setTimeout(hide,3000);};
- const revealMobile=()=>{if(active()&&mobile()){show();accum=0;lastY=window.scrollY||0;}else timerReveal();};
- const mobileScroll=()=>{
-   if(!active()||!mobile())return;
-   const y=window.scrollY||0,delta=y-lastY;lastY=y;
-   if(y<=35){accum=0;show();return;}
-   if(Math.abs(delta)<2)return;
-   accum+=delta;
-   if(accum>10){hide();accum=0;}
-   else if(accum<-8){show();accum=0;}
+ // Markera bara verklig användarinput. Touch får en längre svans så att iOS
+ // momentumscroll fortsätter att räknas även efter att fingret lyfts.
+ const markIntent=(duration)=>{intentUntil=Date.now()+duration;};
+ document.addEventListener('touchmove',()=>markIntent(1800),{passive:true});
+ document.addEventListener('wheel',()=>markIntent(1200),{passive:true});
+ document.addEventListener('keydown',event=>{
+   if(['ArrowDown','ArrowUp','PageDown','PageUp','Home','End',' ','Spacebar'].includes(event.key))markIntent(1200);
+ },{passive:true});
+ const onScroll=()=>{
+   const y=window.scrollY||0,delta=y-lastY;
+   lastY=y;
+   if(!active()||Date.now()>intentUntil||Math.abs(delta)<1)return;
+   // Förläng avsiktsfönstret medan en pågående tröghets-/momentumscroll rör sidan.
+   intentUntil=Date.now()+1200;
+   if(y<=35){direction=0;accum=0;show();return;}
+   const nextDirection=delta>0?1:-1;
+   if(nextDirection!==direction){direction=nextDirection;accum=0;}
+   accum+=Math.abs(delta);
+   // Samma riktningslogik på mobil, surfplatta och dator.
+   if(direction===1&&accum>=8){hide();accum=0;}
+   else if(direction===-1&&accum>=6){show();accum=0;}
  };
- // Registrera avsiktlig scrollgest, så att scroll-event vid sidbyten/scroll-reset inte visar menyn.
- let scrollGesture=false,gestureTimer=null;
- const markScrollGesture=()=>{scrollGesture=true;if(gestureTimer)clearTimeout(gestureTimer);gestureTimer=setTimeout(()=>scrollGesture=false,700);};
- document.addEventListener('touchmove',markScrollGesture,{passive:true});
- document.addEventListener('wheel',markScrollGesture,{passive:true});
- document.addEventListener('scroll',()=>{if(!scrollGesture)return;if(mobile())mobileScroll();else timerReveal();},{passive:true});
- // Beröring, klick, tangenttryck och resize ska inte i sig fälla fram menyn.
+ document.addEventListener('scroll',onScroll,{passive:true});
+ // Sid-/vybyten och appens egen klasshantering ska inte räknas som scrollgester.
  let lastHidden=nav.classList.contains('hidden');
- const appObserver=new MutationObserver(()=>{const hidden=nav.classList.contains('hidden');if(hidden!==lastHidden){lastHidden=hidden;if(hidden){cancel();nav.classList.remove('nav-auto-hidden','mobile-nav-idle');}else{lastY=window.scrollY||0;accum=0;syncTimerVisibility();}}});
+ const appObserver=new MutationObserver(()=>{
+   const hidden=nav.classList.contains('hidden');
+   if(hidden!==lastHidden){
+     lastHidden=hidden;
+     nav.classList.remove('nav-auto-hidden','mobile-nav-idle');
+     lastY=window.scrollY||0;direction=0;accum=0;intentUntil=0;
+     syncTimerVisibility();
+   }
+ });
  appObserver.observe(nav,{attributes:true,attributeFilter:['class']});
- if(active()){lastY=window.scrollY||0;accum=0;}
+ window.addEventListener('resize',()=>{lastY=window.scrollY||0;direction=0;accum=0;},{passive:true});
  syncTimerVisibility();
 })();
 </script>
