@@ -10203,7 +10203,8 @@ async function loadUserRole(user) {
 <script>
 (function navAutoHideAcrossDevices(){
  const nav=document.getElementById('appNav');if(!nav)return;
- let lastY=window.scrollY||0,direction=0,accum=0,intentUntil=0;
+ let lastY=window.scrollY||document.documentElement.scrollTop||0;
+ let direction=0,accum=0,intentUntil=0;
  const active=()=>!nav.classList.contains('hidden');
  const timerElements=()=>[document.getElementById('meetingTimerLauncher'),document.getElementById('meetingTimerWidget')].filter(Boolean);
  const syncTimerVisibility=()=>{
@@ -10212,42 +10213,42 @@ async function loadUserRole(user) {
  };
  const show=()=>{if(active())nav.classList.remove('nav-auto-hidden','mobile-nav-idle');syncTimerVisibility();};
  const hide=()=>{if(active())nav.classList.add('nav-auto-hidden');syncTimerVisibility();};
- // Markera bara verklig användarinput. Touch får en längre svans så att iOS
- // momentumscroll fortsätter att räknas även efter att fingret lyfts.
+ const currentY=()=>window.scrollY||document.documentElement.scrollTop||document.body.scrollTop||0;
+ // Touchstart fångar även iOS-gester där touchmove levereras ojämnt.
+ // En scrollhändelse som fortsätter efter fingerlyft förlänger själv fönstret.
  const markIntent=(duration)=>{intentUntil=Date.now()+duration;};
- document.addEventListener('touchmove',()=>markIntent(1800),{passive:true});
- document.addEventListener('wheel',()=>markIntent(1200),{passive:true});
- document.addEventListener('keydown',event=>{
-   if(['ArrowDown','ArrowUp','PageDown','PageUp','Home','End',' ','Spacebar'].includes(event.key))markIntent(1200);
+ window.addEventListener('touchstart',()=>markIntent(2500),{passive:true,capture:true});
+ window.addEventListener('touchmove',()=>markIntent(2500),{passive:true,capture:true});
+ window.addEventListener('wheel',()=>markIntent(1800),{passive:true,capture:true});
+ window.addEventListener('keydown',event=>{
+   if(['ArrowDown','ArrowUp','PageDown','PageUp','Home','End',' ','Spacebar'].includes(event.key))markIntent(1800);
  },{passive:true});
  const onScroll=()=>{
-   const y=window.scrollY||0,delta=y-lastY;
+   const y=currentY(),delta=y-lastY;
    lastY=y;
    if(!active()||Date.now()>intentUntil||Math.abs(delta)<1)return;
-   // Förläng avsiktsfönstret medan en pågående tröghets-/momentumscroll rör sidan.
-   intentUntil=Date.now()+1200;
+   intentUntil=Date.now()+1800;
    if(y<=35){direction=0;accum=0;show();return;}
    const nextDirection=delta>0?1:-1;
    if(nextDirection!==direction){direction=nextDirection;accum=0;}
    accum+=Math.abs(delta);
-   // Samma riktningslogik på mobil, surfplatta och dator.
    if(direction===1&&accum>=8){hide();accum=0;}
    else if(direction===-1&&accum>=6){show();accum=0;}
  };
- document.addEventListener('scroll',onScroll,{passive:true});
- // Sid-/vybyten och appens egen klasshantering ska inte räknas som scrollgester.
+ // Lyssna på window: det är den stabilaste vägen för dokumentets scroll i Safari/iOS.
+ window.addEventListener('scroll',onScroll,{passive:true});
  let lastHidden=nav.classList.contains('hidden');
  const appObserver=new MutationObserver(()=>{
    const hidden=nav.classList.contains('hidden');
    if(hidden!==lastHidden){
      lastHidden=hidden;
      nav.classList.remove('nav-auto-hidden','mobile-nav-idle');
-     lastY=window.scrollY||0;direction=0;accum=0;intentUntil=0;
+     lastY=currentY();direction=0;accum=0;intentUntil=0;
      syncTimerVisibility();
    }
  });
  appObserver.observe(nav,{attributes:true,attributeFilter:['class']});
- window.addEventListener('resize',()=>{lastY=window.scrollY||0;direction=0;accum=0;},{passive:true});
+ window.addEventListener('resize',()=>{lastY=currentY();direction=0;accum=0;},{passive:true});
  syncTimerVisibility();
 })();
 </script>
