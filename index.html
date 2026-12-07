@@ -7085,7 +7085,7 @@ async function editDocument(doc) {
     const buffer=await blob.arrayBuffer();
     const pdf=await pdfjs.getDocument({data:buffer}).promise;
     const pages=document.createElement('div');
-    pages.style.cssText='display:flex;flex-direction:column;align-items:center;gap:12px;padding:12px;min-width:100%;box-sizing:border-box;';
+    pages.style.cssText='display:flex;flex-direction:column;align-items:flex-start;gap:12px;padding:12px;width:max-content;min-width:100%;box-sizing:border-box;';
     const reader=openGenericDocumentReader(title,pages,'PDF visas i portalens läsare. Zooma med knapparna eller två fingrar. Utskriftsfunktionen är oförändrad.',()=>downloadOriginalDocument(currentReaderDoc,currentReaderPath));
     const toolbar=document.createElement('div');
     toolbar.style.cssText='position:sticky;top:0;z-index:5;display:flex;gap:10px;align-items:center;justify-content:center;padding:8px;background:rgba(245,247,249,.96);border:1px solid #d8e1e8;border-radius:10px;box-shadow:0 2px 5px rgba(0,0,0,.08);width:100%;box-sizing:border-box;';
@@ -7100,7 +7100,7 @@ async function editDocument(doc) {
       pinchFrame=0;
       if(!pinchStart||!reader.overlay.isConnected)return;
       const factor=zoom/pinchStart.renderedZoom;
-      canvasRecords.forEach(rec=>{rec.canvas.style.transform='scale('+factor+')';rec.canvas.style.transformOrigin='center top';});
+      canvasRecords.forEach(rec=>{rec.canvas.style.transform='scale('+factor+')';rec.canvas.style.transformOrigin='left top';});
     }
     function clearPinchPreview(){
       canvasRecords.forEach(rec=>{rec.canvas.style.transform='';rec.canvas.style.transformOrigin='';});
@@ -7189,7 +7189,7 @@ async function editDocument(doc) {
       baseScale=Math.min(2.25,available/base.width);
       const viewport=page.getViewport({scale:baseScale});
       const canvas=document.createElement('canvas');
-      canvas.style.cssText='display:block;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.12);height:auto;';
+      canvas.style.cssText='display:block;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.12);height:auto;max-width:none;';
       canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);canvas.style.width=Math.round(viewport.width)+'px';
       pages.appendChild(canvas);canvasRecords.push({page,canvas});
       await page.render({canvasContext:canvas.getContext('2d'),viewport}).promise;
