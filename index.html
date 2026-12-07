@@ -4594,6 +4594,10 @@ async function renderHome() {
 
 
   function isMeetingArchived(meeting) { const date=String(meetingDate(meeting)||"").slice(0,10); if(!date)return false; const d=new Date(); const today=d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); return date<today; }
+  function isMeetingIdArchived(meetingId) { const meeting=meetings.find(m=>String(m.id)===String(meetingId)); return !!meeting && isMeetingArchived(meeting); }
+  function selectedMinutesMeetingArchived() { return isMeetingIdArchived($("minutesMeetingSelect")?.value); }
+  function selectedDocumentsMeetingArchived() { return isMeetingIdArchived($("documentsMeetingSelect")?.value); }
+  function archivedEditBlocked() { message("Arkiverade möten är skrivskyddade här. Använd Redigera i Arkivet för att ändra.","error"); return true; }
   function renderArchivedMeetings(){const root=$("archivedMeetingsList");if(!root)return;const archived=meetings.filter(isMeetingArchived).sort((a,b)=>String(meetingDate(b)).localeCompare(String(meetingDate(a))));if(!archived.length){root.innerHTML="<p class=\"muted\">Inga tidigare möten i arkivet ännu.</p>";return;}root.innerHTML=archived.map(m=>"<div class=\"item\"><p><strong>"+esc(dateText(meetingDate(m)))+"</strong></p><p><strong>"+esc(meetingTitle(m))+"</strong></p><p class=\"muted\">"+esc(m.notes||"")+"</p><button class=\"small primary\" data-archive-open-agenda=\""+esc(m.id)+"\">Visa arkiverad dagordning</button></div>").join("");}
   function renderMeetings() {
     const root = $('meetingsList');
@@ -5419,6 +5423,7 @@ async function loadMinutes(meetingId) {
   renderMinutesFields();
   renderMinutesWorkflow();
   renderMinutesActions();
+  applyRolePermissions();
   await loadPreviousMinutesActions(meetingId);
 }
 
@@ -5594,6 +5599,7 @@ function resetMinutesActionForm(){
 }
 $('addMinutesAction').addEventListener('click',()=>{
   if(!isAdminUser)return message('Endast administratör kan ändra protokollet.','error');
+  if(selectedMinutesMeetingArchived())return archivedEditBlocked();
   const title=$('minutesActionTitle').value.trim();if(!title)return message('Skriv vad uppgiften gäller.','error');
   currentMinutes.__actions=Array.isArray(currentMinutes.__actions)?currentMinutes.__actions:[];
   const section=$('minutesActionSection').value,sub=$('minutesActionSubpoint'),selectedSub=sub.selectedOptions[0];
@@ -5614,9 +5620,10 @@ $('addMinutesAction').addEventListener('click',()=>{
 });
 $('cancelEditMinutesAction').addEventListener('click',resetMinutesActionForm);
 
-$('minutesActionsList').addEventListener('change',e=>{const i=e.target.dataset.minuteActionStatus;if(i===undefined||!isAdminUser)return;currentMinutes.__actions[Number(i)].status=e.target.value;renderMinutesActions()});
+$('minutesActionsList').addEventListener('change',e=>{const i=e.target.dataset.minuteActionStatus;if(i===undefined||!isAdminUser)return;if(selectedMinutesMeetingArchived())return archivedEditBlocked();currentMinutes.__actions[Number(i)].status=e.target.value;renderMinutesActions()});
 $('minutesActionsList').addEventListener('click',async e=>{
   if(!isAdminUser)return;
+  if(selectedMinutesMeetingArchived())return archivedEditBlocked();
   const editButton=e.target.closest('[data-minute-action-edit]');
   const deleteButton=e.target.closest('[data-minute-action-delete]');
   if(editButton){
@@ -5674,6 +5681,7 @@ $('minutesActionsList').addEventListener('click',async e=>{
 });
 $('minutesPreviousActions').addEventListener('click',e=>{
   const i=e.target.dataset.minuteActionCarry;if(i===undefined||!isAdminUser)return;
+  if(selectedMinutesMeetingArchived())return archivedEditBlocked();
   const a=$('minutesPreviousActions')._outstanding&&$('minutesPreviousActions')._outstanding[Number(i)];if(!a)return;
   currentMinutes.__actions=Array.isArray(currentMinutes.__actions)?currentMinutes.__actions:[];
   currentMinutes.__actions.push({id:Date.now().toString(36)+Math.random().toString(36).slice(2),title:a.title,section:a.section||'',agendaItemId:a.agendaItemId||null,sectionLabel:a.sectionLabel||'',responsible:a.responsible||'',dueDate:a.dueDate||'',status:a.status||'Ej påbörjad',carriedFrom:a.sourceMeetingId});
@@ -5809,6 +5817,7 @@ function renderMinutesFields() {
 
   $('reopenMinutes').addEventListener('click', () => {
     if (!isAdminUser) return message('Endast administratören kan öppna ett justerat protokoll igen.', 'error');
+    if (selectedMinutesMeetingArchived()) return archivedEditBlocked();
     const reason = prompt('Ange varför protokollet behöver öppnas igen. Orsaken sparas i protokollets historik:');
     if (reason === null) return;
     if (!reason.trim()) return message('Ange en orsak för att öppna protokollet igen.', 'error');
@@ -5826,6 +5835,7 @@ function renderMinutesFields() {
 
   $('saveMinutes').addEventListener('click',async()=>{
   if(!isAdminUser)return message('Endast administratör kan ändra protokollet.','error');
+  if(selectedMinutesMeetingArchived())return archivedEditBlocked();
   const meetingId=$('minutesMeetingSelect').value;
   if(!meetingId)return message('Välj ett möte innan du sparar.','error');
   const content=minutesContentFromEditor();
@@ -5873,6 +5883,7 @@ $('downloadMinutes').addEventListener('click',()=>printMinutesPdf());
 // Återställd hantering för uppladdning av mötesdokument.
 $('uploadForm').addEventListener('submit', async event => {
   event.preventDefault();
+  if (isMeetingIdArchived($('documentsMeetingSelect').value)) return archivedEditBlocked();
   if (!isAdminUser || !currentUser) {
     message('Du saknar behörighet att ladda upp dokument.', 'error');
     return;
@@ -6059,6 +6070,7 @@ $('documentAgendaSection').addEventListener(
   }, true);
 
   async function deleteDocument(doc) {
+    if (isMeetingIdArchived(doc.meeting_id)) return archivedEditBlocked();
     if (!isAdminUser || !currentUser) {
       message('Du saknar behörighet att ta bort dokument.', 'error');
       return;
@@ -6110,6 +6122,8 @@ $('documentAgendaSection').addEventListener(
     const userId = currentUser && currentUser.id;
     const requestId = ++documentLoadGeneration;
     const meetingId = $('documentsMeetingSelect').value;
+    const archivedMeeting = isMeetingIdArchived(meetingId);
+    $('uploadForm').classList.toggle('hidden', !isAdminUser || archivedMeeting);
     const isCurrentRequest = () =>
       authGeneration === generation &&
       currentUser &&
@@ -6317,7 +6331,7 @@ $('documentAgendaSection').addEventListener(
       openButton.textContent = 'Öppna/ladda ner';
       openButton.addEventListener('click', () => openDocument(doc));
 
-      if (isAdminUser) {
+      if (isAdminUser && !archivedMeeting) {
         const deleteButton = document.createElement('button');
         deleteButton.className = 'small danger';
         deleteButton.textContent = 'Ta bort';
@@ -6328,7 +6342,7 @@ $('documentAgendaSection').addEventListener(
       const editButton = document.createElement('button');
       editButton.className = 'small';
       editButton.textContent = 'Redigera';
-      editButton.classList.toggle('hidden', !isAdminUser);
+      editButton.classList.toggle('hidden', !isAdminUser || archivedMeeting);
       editButton.addEventListener('click', () => editDocument(doc));
 
       actions.append(openButton, editButton);
@@ -6378,6 +6392,8 @@ $('documentAgendaSection').addEventListener(
 
 
 async function editDocument(doc) {
+  if (isMeetingIdArchived(doc.meeting_id)) return archivedEditBlocked();
+  if (!isAdminUser) { message('Du saknar behörighet att redigera dokument.','error'); return; }
   // Hämta mötets underpunkter
   const { data: agendaItems, error: agendaError } = await db
     .from('agenda_items')
@@ -9993,6 +10009,8 @@ $('sendMeetingInvitation')?.addEventListener('click', async () => {
 
   function applyRolePermissions() {
     const admin = isAdminUser;
+    const minutesArchived = selectedMinutesMeetingArchived();
+    const documentsArchived = selectedDocumentsMeetingArchived();
 
     // Möten – endast administratören får skapa och ändra
     $('meetingForm').classList.toggle('hidden', !admin);
@@ -10006,24 +10024,32 @@ $('sendMeetingInvitation')?.addEventListener('click', async () => {
     }
 
     // Protokoll – endast administratör får skriva, ändra och spara
-    $('saveMinutes').classList.toggle('hidden', !admin);
+    $('saveMinutes').classList.toggle('hidden', !admin || minutesArchived);
     document.querySelectorAll('#minutesFields textarea, #migratedMinutes, #minutesWriterCustom, #minutesChairCustom, #minutesReviewerCustom').forEach(field => {
-      field.readOnly = !admin;
+      field.readOnly = !admin || minutesArchived;
       field.setAttribute('aria-readonly', String(!admin));
     });
-    ['minutesWriter','minutesChair','minutesReviewer'].forEach(id => { $(id).disabled = !admin; });
-    ['minutesWriterCustom','minutesChairCustom','minutesReviewerCustom'].forEach(id => { $(id).disabled = !admin; });
+    ['minutesWriter','minutesChair','minutesReviewer'].forEach(id => { $(id).disabled = !admin || minutesArchived; });
+    ['minutesWriterCustom','minutesChairCustom','minutesReviewerCustom'].forEach(id => { $(id).disabled = !admin || minutesArchived; });
     const finalized = $('minutesWorkflowStatus').value === 'Justerat';
-    $('minutesWorkflowStatus').disabled = !admin || finalized;
-    $('reopenMinutes').classList.toggle('hidden', !admin || !finalized);
+    $('minutesWorkflowStatus').disabled = !admin || finalized || minutesArchived;
+    $('reopenMinutes').classList.toggle('hidden', !admin || !finalized || minutesArchived);
     $('minutesReopenInfo').classList.toggle('hidden', !finalized);
-    ['minutesWriterSigned','minutesChairSigned','minutesReviewerSigned'].forEach(id => { $(id).disabled = !admin; });
-    document.querySelectorAll('.minutes-admin-only').forEach(el => el.classList.toggle('hidden', !admin));
-    document.querySelectorAll('[data-minute-action-status]').forEach(el => { el.disabled = !admin; });
-    document.querySelectorAll('[data-minute-action-delete],[data-minute-action-carry]').forEach(el => el.classList.toggle('hidden', !admin));
+    ['minutesWriterSigned','minutesChairSigned','minutesReviewerSigned'].forEach(id => { $(id).disabled = !admin || minutesArchived; });
+    document.querySelectorAll('.minutes-admin-only').forEach(el => el.classList.toggle('hidden', !admin || minutesArchived));
+    document.querySelectorAll('[data-minute-action-status]').forEach(el => { el.disabled = !admin || minutesArchived; });
+    document.querySelectorAll('[data-minute-action-delete],[data-minute-action-carry],[data-minute-action-edit]').forEach(el => el.classList.toggle('hidden', !admin || minutesArchived));
+    $('minutesActionTitle').disabled = !admin || minutesArchived;
+    $('minutesActionKind').disabled = !admin || minutesArchived;
+    $('minutesActionSection').disabled = !admin || minutesArchived;
+    $('minutesActionSubpoint').disabled = true;
+    $('minutesActionResponsible').disabled = !admin || minutesArchived;
+    $('minutesActionDue').disabled = !admin || minutesArchived;
+    $('addMinutesAction').classList.toggle('hidden', !admin || minutesArchived);
+    $('cancelEditMinutesAction').classList.add('hidden');
 
     // Mötesdokument – endast administratören får ladda upp
-    $('uploadForm').classList.toggle('hidden', !admin);
+    $('uploadForm').classList.toggle('hidden', !admin || documentsArchived);
     // Kallelse – endast administratören får skapa
 $('createNotice').classList.toggle('hidden', !admin);
 $('sendMeetingInvitation')?.classList.toggle('hidden', !admin);
