@@ -8903,7 +8903,12 @@ async function renderHomeDashboard() {
     const created = doc.created_at ? new Date(doc.created_at).getTime() : 0;
     return created && created >= cutoff;
   });
-  const unreadDocs = docs.filter(doc => !readIds.has(String(doc.id)));
+  // Startsidan räknar bara olästa dokument som hör till dagens eller kommande möten.
+  // Dokument från arkiverade möten finns kvar i dokumentvyn men påverkar inte översikten.
+  const activeMeetingDocs = docs.filter(doc =>
+    meetingById.has(String(doc.meeting_id)) && !isMeetingIdArchived(doc.meeting_id)
+  );
+  const unreadDocs = activeMeetingDocs.filter(doc => !readIds.has(String(doc.id)));
 
   const openTasks = [];
   const allTasks = [];
@@ -8987,11 +8992,11 @@ async function renderHomeDashboard() {
   };
 
   const documentsLoadError = Boolean(docsResult.error || readsResult.error);
-  const readCount = docs.length - unreadDocs.length;
-  const readRatio = docs.length ? readCount / docs.length : 1;
+  const readCount = activeMeetingDocs.length - unreadDocs.length;
+  const readRatio = activeMeetingDocs.length ? readCount / activeMeetingDocs.length : 1;
   const documentsColor = documentsLoadError
     ? 'amber'
-    : docs.length === 0 || unreadDocs.length === 0
+    : activeMeetingDocs.length === 0 || unreadDocs.length === 0
       ? 'green'
       : readRatio >= 0.5
         ? 'amber'
@@ -8999,9 +9004,9 @@ async function renderHomeDashboard() {
   setHomeStatColor(unreadNode, documentsColor);
   if (unreadStatusText) unreadStatusText.textContent = documentsLoadError
     ? 'Kan inte läsa data'
-    : docs.length === 0
-      ? 'Inga dokument att läsa'
-      : readCount + ' av ' + docs.length + ' dokument lästa';
+    : activeMeetingDocs.length === 0
+      ? 'Inga dokument för kommande möten'
+      : readCount + ' av ' + activeMeetingDocs.length + ' dokument lästa';
 
   setHomeStatColor(openTaskNode, minutesResult.error ? 'amber' : (overdueTaskCount || urgentTaskCount) ? 'red' : dueSoonTaskCount ? 'amber' : 'green');
   if (taskStatusText) taskStatusText.textContent = minutesResult.error
