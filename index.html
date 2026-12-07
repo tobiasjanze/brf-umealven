@@ -5344,6 +5344,7 @@ $('agendaForm').addEventListener('submit', async event => {
   
 async function loadMinutes(meetingId) {
   $('minutesEditor').classList.toggle('hidden', !meetingId);
+  applyRolePermissions();
 
   if (!meetingId) return;
 
