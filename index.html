@@ -3392,7 +3392,7 @@ button.yearwheel-month.month-color-3:not(.active):not(:hover) {
   <!-- INLOGGNING -->
 
   <section id="loginPanel" class="panel login">
-    <h2>Logga in</h2>
+    <h2 id="loginTitle">Logga in</h2>
 
     <p class="muted">
       Portalen är avsedd för styrelsemedlemmar som har fått behörighet.
@@ -3419,6 +3419,20 @@ button.yearwheel-month.month-color-3:not(.active):not(:hover) {
         <button class="primary" type="submit">Logga in</button>
       </div>
     </form>
+
+    <section id="resetPasswordPanel" class="panel hidden" aria-labelledby="resetPasswordTitle">
+      <h3 id="resetPasswordTitle">Välj ett nytt lösenord</h3>
+      <p class="muted">Ange ditt nya lösenord och bekräfta det. Ditt lösenord sparas säkert i Supabase.</p>
+      <form id="resetPasswordForm">
+        <label for="newPassword">Nytt lösenord</label>
+        <input id="newPassword" type="password" minlength="6" autocomplete="new-password" required>
+        <label for="confirmNewPassword">Bekräfta nytt lösenord</label>
+        <input id="confirmNewPassword" type="password" minlength="6" autocomplete="new-password" required>
+        <div class="toolbar">
+          <button class="primary" type="submit">Spara nytt lösenord</button>
+        </div>
+      </form>
+    </section>
 
     <section id="forgotHelp" class="forgot-help" aria-labelledby="forgotHelpTitle">
       <h3 id="forgotHelpTitle">Glömt lösenord?</h3>
@@ -4245,6 +4259,13 @@ $('annualResponsible')?.addEventListener('focus', loadContractResponsibleOptions
 }
 
 function showLogin() {
+  // Återställ inloggningsvyn även efter ett genomfört lösenordsbyte.
+  $('loginTitle').textContent = 'Logga in';
+  $('loginForm').classList.remove('hidden');
+  $('forgotHelp').classList.remove('hidden');
+  $('resetPasswordPanel').classList.add('hidden');
+  $('loginMsg').classList.add('hidden');
+
   // Ogiltigförklara hämtningar som startades av föregående konto.
   authGeneration++;
   documentLoadGeneration++;
@@ -9547,7 +9568,72 @@ async function openPrintableDocument(title, content, options = {}) {
     }
   }
 
-  // ===== INLOGGNING OCH UTLOGGNING =====
+  // ===== INLOGGNING OCH LÖSENORDSÅTERSTÄLLNING =====
+
+  function showPasswordRecoveryForm() {
+    // Återställningssessionen får aldrig öppna den vanliga portalvyn.
+    $('appPanel').classList.add('hidden');
+    $('appNav').classList.add('hidden');
+    $('userBar').classList.add('hidden');
+    $('loginPanel').classList.remove('hidden');
+    $('loginTitle').textContent = 'Återställ lösenord';
+    $('loginForm').classList.add('hidden');
+    $('forgotHelp').classList.add('hidden');
+    $('resetPasswordPanel').classList.remove('hidden');
+    $('loginMsg').classList.add('hidden');
+    $('newPassword').value = '';
+    $('confirmNewPassword').value = '';
+    $('newPassword').focus();
+  }
+
+  $('resetPasswordForm').addEventListener('submit', async event => {
+    event.preventDefault();
+
+    const password = $('newPassword').value;
+    const confirmation = $('confirmNewPassword').value;
+    const button = $('resetPasswordForm').querySelector('button[type="submit"]');
+
+    if (password.length < 6) {
+      loginMessage('Lösenordet måste innehålla minst 6 tecken.', 'error');
+      $('newPassword').focus();
+      return;
+    }
+    if (password !== confirmation) {
+      loginMessage('Lösenorden överensstämmer inte. Kontrollera båda fälten.', 'error');
+      $('confirmNewPassword').focus();
+      return;
+    }
+
+    button.disabled = true;
+    button.textContent = 'Sparar lösenord…';
+    loginMessage('Sparar ditt nya lösenord…');
+
+    try {
+      const { error } = await db.auth.updateUser({ password });
+      if (error) throw error;
+
+      $('newPassword').value = '';
+      $('confirmNewPassword').value = '';
+
+      // Avsluta återställningssessionen så att nästa steg blir vanlig inloggning.
+      const { error: signOutError } = await db.auth.signOut();
+      showLogin();
+
+      if (signOutError) {
+        loginMessage('Ditt nya lösenord är sparat. Du kan nu logga in med det nya lösenordet.', 'ok');
+      } else {
+        loginMessage('Ditt nya lösenord är sparat. Logga in med ditt nya lösenord.', 'ok');
+      }
+    } catch (error) {
+      console.error('Lösenordsåterställningen misslyckades:', error);
+      loginMessage('Kunde inte spara lösenordet: ' + (error.message || 'Försök igen.'), 'error');
+    } finally {
+      button.disabled = false;
+      button.textContent = 'Spara nytt lösenord';
+    }
+  });
+
+  // ===== VANLIG INLOGGNING OCH UTLOGGNING =====
 
   $('loginForm').addEventListener('submit', async event => {
     event.preventDefault();
@@ -9628,13 +9714,21 @@ async function openPrintableDocument(title, content, options = {}) {
     showLogin();
   });
 
-  db.auth.onAuthStateChange((_event, session) => {
+  db.auth.onAuthStateChange((event, session) => {
     setTimeout(() => {
+      if (event === 'PASSWORD_RECOVERY') {
+        showPasswordRecoveryForm();
+        return;
+      }
+
+      // USER_UPDATED ska inte öppna portalen under lösenordsbytet.
+      if (event === 'USER_UPDATED' || event === 'TOKEN_REFRESHED') return;
+
       if (session?.user) {
         if (!currentUser || currentUser.id !== session.user.id) {
           showApp(session.user);
         }
-      } else if (currentUser) {
+      } else if (currentUser || event === 'SIGNED_OUT') {
         showLogin();
       }
     }, 0);
