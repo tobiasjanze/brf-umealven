@@ -7506,6 +7506,15 @@ async function editDocument(doc) {
 
         // Anpassa sidan till mobilbredd och behåll användarens zoomnivå.
         // Två fingrar zoomar mjukt runt mittpunkten utan att läspositionen hoppar.
+        const wordToolbar=document.createElement('div');
+        wordToolbar.className='brf-word-zoom-toolbar';
+        wordToolbar.style.cssText='position:sticky;top:0;z-index:10;display:flex;gap:10px;align-items:center;justify-content:center;padding:8px;background:rgba(245,247,249,.97);border-bottom:1px solid #d8e1e8;width:100%;box-sizing:border-box;';
+        const wordMinus=document.createElement('button');wordMinus.type='button';wordMinus.textContent='−';wordMinus.setAttribute('aria-label','Zooma ut');wordMinus.style.cssText='min-width:44px;font-size:20px;';
+        const wordZoomLabel=document.createElement('span');wordZoomLabel.style.cssText='min-width:64px;text-align:center;font-weight:600;';
+        const wordPlus=document.createElement('button');wordPlus.type='button';wordPlus.textContent='+';wordPlus.setAttribute('aria-label','Zooma in');wordPlus.style.cssText='min-width:44px;font-size:20px;';
+        const wordReset=document.createElement('button');wordReset.type='button';wordReset.textContent='Återställ';
+        wordToolbar.append(wordMinus,wordZoomLabel,wordPlus,wordReset);
+        wordReader.body.insertBefore(wordToolbar,preview);
         let wordUserZoom=1;
         let wordZoomFrame=0;
         let wordViewportObserver=null;
@@ -7543,7 +7552,15 @@ async function editDocument(doc) {
             const page=viewport.querySelector('.docx');
             if(page)page.style.setProperty('transform','scale('+scale+')','important');
           });
+          wordZoomLabel.textContent=Math.round(wordUserZoom*100)+'%';
         };
+        const setWordZoom=value=>{
+          wordUserZoom=Math.max(0.35,Math.min(3,value));
+          applyWordZoom();
+        };
+        wordMinus.addEventListener('click',()=>setWordZoom(wordUserZoom-0.25));
+        wordPlus.addEventListener('click',()=>setWordZoom(wordUserZoom+0.25));
+        wordReset.addEventListener('click',()=>setWordZoom(1));
         const fitWordPages=()=>{
           if(!wordReader.overlay.isConnected)return;
           prepareWordPages();
@@ -7574,7 +7591,7 @@ async function editDocument(doc) {
         const touchDistance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
         const touchMidpoint=(a,b)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2});
         const wordTouchStart=event=>{
-          if(!wordReader.body.contains(event.target))return;
+          if(!wordReader.body.contains(event.target)||event.target.closest('.brf-word-zoom-toolbar'))return;
           if(event.touches.length===2){
             event.preventDefault();
             const a=touchPoint(event.touches[0]),b=touchPoint(event.touches[1]);
