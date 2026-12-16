@@ -7507,13 +7507,10 @@ async function editDocument(doc) {
         // Anpassa sidan till mobilbredd och behåll användarens zoomnivå.
         // Två fingrar zoomar mjukt runt mittpunkten utan att läspositionen hoppar.
         let wordUserZoom=1;
-        let wordPointers=new Map();
-        let wordGesture=null;
         let wordZoomFrame=0;
         let wordViewportObserver=null;
         const wordPages=()=>Array.from(preview.querySelectorAll('.docx'));
-        // Wrap each rendered page in a real layout box. CSS transforms alone do not
-        // reserve scrollable width/height on iOS, so the wrapper owns those dimensions.
+        // Reserve real layout dimensions for each page; this is required for iOS scrolling.
         const prepareWordPages=()=>{
           preview.querySelectorAll('.docx').forEach(page=>{
             if(page.parentElement?.classList.contains('brf-docx-page-viewport'))return;
@@ -7552,9 +7549,6 @@ async function editDocument(doc) {
           prepareWordPages();
           applyWordZoom();
         };
-        const wordPoints=()=>Array.from(wordPointers.values()).slice(0,2);
-        const wordDistance=points=>Math.hypot(points[0].x-points[1].x,points[0].y-points[1].y);
-        const wordMidpoint=points=>({x:(points[0].x+points[1].x)/2,y:(points[0].y+points[1].y)/2});
         const wordAnchorAt=point=>{
           const hit=document.elementFromPoint(point.x,point.y);
           let page=hit?.closest?.('.brf-docx-preview .docx');
@@ -7572,86 +7566,65 @@ async function editDocument(doc) {
           wordReader.body.scrollLeft+=rect.left+anchor.rx*rect.width-point.x;
           wordReader.body.scrollTop+=rect.top+anchor.ry*rect.height-point.y;
         };
-        const wordPointerDown=event=>{
-          if(event.pointerType!=='touch'||!wordReader.body.contains(event.target))return;
-          event.preventDefault();
-          try{wordReader.overlay.setPointerCapture(event.pointerId);}catch(_){}
-          wordPointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
-          if(wordPointers.size===2){
-            const points=wordPoints();
-            const midpoint=wordMidpoint(points);
-            wordGesture={
-              distance:Math.max(1,wordDistance(points)),
-              zoom:wordUserZoom,
-              anchor:wordAnchorAt(midpoint)
-            };
-          }
-        };
-        const wordPointerMove=event=>{
-          if(!wordPointers.has(event.pointerId))return;
-          event.preventDefault();
-          const previous=wordPointers.get(event.pointerId);
-          wordPointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
-          if(wordPointers.size>=2){
-            // iOS pinch scaling is handled by Safari's native gesture events below.
-            // Do not run a competing pointer-distance zoom calculation here.
-          }else if(wordPointers.size===1){
-            const dx=event.clientX-previous.x;
-            const dy=event.clientY-previous.y;
-            // Direct drag-to-pan, in both directions, on the scroll container.
-            wordReader.body.scrollLeft-=dx;
-            wordReader.body.scrollTop-=dy;
-          }
-        };
-        const wordPointerEnd=event=>{
-          wordPointers.delete(event.pointerId);
-          if(wordPointers.size<2)wordGesture=null;
-          try{wordReader.overlay.releasePointerCapture(event.pointerId);}catch(_){}
-        };
-        // Safari on iPhone reports pinch gestures through WebKit gesture events.
-        // Use its native scale value; pointer events remain responsible only for one-finger panning.
-        let wordNativeGesture=null;
-        const wordGestureStart=event=>{
+        // Use Touch Events directly on iOS Safari. Pointer/WebKit gesture events
+        // were not consistently delivered to the overlay on iPhone.
+        let wordTouchGesture=null;
+        let wordLastTouch=null;
+        const touchPoint=t=>({x:t.clientX,y:t.clientY});
+        const touchDistance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+        const touchMidpoint=(a,b)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2});
+        const wordTouchStart=event=>{
           if(!wordReader.body.contains(event.target))return;
-          event.preventDefault();
-          const point={x:event.clientX,y:event.clientY};
-          wordNativeGesture={
-            zoom:wordUserZoom,
-            point,
-            anchor:wordAnchorAt(point)
-          };
+          if(event.touches.length===2){
+            event.preventDefault();
+            const a=touchPoint(event.touches[0]),b=touchPoint(event.touches[1]);
+            const point=touchMidpoint(a,b);
+            wordTouchGesture={
+              distance:Math.max(1,touchDistance(a,b)),
+              zoom:wordUserZoom,
+              point,
+              anchor:wordAnchorAt(point)
+            };
+            wordLastTouch=null;
+          }else if(event.touches.length===1){
+            wordLastTouch=touchPoint(event.touches[0]);
+          }
         };
-        const wordGestureChange=event=>{
-          if(!wordNativeGesture)return;
-          event.preventDefault();
-          const scale=Number(event.scale)||1;
-          wordUserZoom=Math.max(1,Math.min(3,wordNativeGesture.zoom*scale));
-          if(wordZoomFrame)cancelAnimationFrame(wordZoomFrame);
-          wordZoomFrame=requestAnimationFrame(()=>{
-            wordZoomFrame=0;
-            applyWordZoom();
-            keepWordAnchor(wordNativeGesture?.anchor,wordNativeGesture?.point);
-          });
+        const wordTouchMove=event=>{
+          if(event.touches.length===2&&wordTouchGesture){
+            event.preventDefault();
+            const a=touchPoint(event.touches[0]),b=touchPoint(event.touches[1]);
+            const point=touchMidpoint(a,b);
+            const ratio=touchDistance(a,b)/wordTouchGesture.distance;
+            wordUserZoom=Math.max(1,Math.min(3,wordTouchGesture.zoom*ratio));
+            if(wordZoomFrame)cancelAnimationFrame(wordZoomFrame);
+            wordZoomFrame=requestAnimationFrame(()=>{
+              wordZoomFrame=0;
+              applyWordZoom();
+              keepWordAnchor(wordTouchGesture?.anchor,point);
+            });
+          }else if(event.touches.length===1&&wordLastTouch){
+            event.preventDefault();
+            const point=touchPoint(event.touches[0]);
+            wordReader.body.scrollLeft-=point.x-wordLastTouch.x;
+            wordReader.body.scrollTop-=point.y-wordLastTouch.y;
+            wordLastTouch=point;
+          }
         };
-        const wordGestureEnd=event=>{
-          event.preventDefault();
-          wordNativeGesture=null;
+        const wordTouchEnd=event=>{
+          if(event.touches.length<2)wordTouchGesture=null;
+          if(event.touches.length===0)wordLastTouch=null;
+          else if(event.touches.length===1)wordLastTouch=touchPoint(event.touches[0]);
         };
-        ['gesturestart','gesturechange','gestureend'].forEach(type=>{
-          wordReader.overlay.addEventListener(type,
-            type==='gesturestart'?wordGestureStart:type==='gesturechange'?wordGestureChange:wordGestureEnd,
-            {capture:true,passive:false});
-        });
         wordReader.overlay.style.touchAction='none';
         wordReader.body.style.touchAction='none';
         wordReader.body.style.overflowX='auto';
         wordReader.body.style.overflowY='auto';
         wordReader.body.style.overscrollBehavior='contain';
-        ['pointerdown','pointermove','pointerup','pointercancel'].forEach(type=>{
-          wordReader.overlay.addEventListener(type,
-            type==='pointerdown'?wordPointerDown:type==='pointermove'?wordPointerMove:wordPointerEnd,
-            {capture:true,passive:false});
-        });
+        wordReader.overlay.addEventListener('touchstart',wordTouchStart,{capture:true,passive:false});
+        wordReader.overlay.addEventListener('touchmove',wordTouchMove,{capture:true,passive:false});
+        wordReader.overlay.addEventListener('touchend',wordTouchEnd,{capture:true,passive:false});
+        wordReader.overlay.addEventListener('touchcancel',wordTouchEnd,{capture:true,passive:false});
         requestAnimationFrame(fitWordPages);
         if(typeof ResizeObserver!=='undefined'){
           wordViewportObserver=new ResizeObserver(()=>{
