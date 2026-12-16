@@ -3732,7 +3732,7 @@ button.yearwheel-month.month-color-3:not(.active):not(:hover) {
 
         <form id="uploadForm">
           <label for="documentFile">Ladda upp fil</label>
-          <input id="documentFile" type="file" required>
+          <input id="documentFile" type="file" accept=".pdf,.xlsx,.xls,.csv,.txt,.png,.jpg,.jpeg,.gif,.webp,.bmp,.svg" required>
 
 <label for="documentDisplayName">Visningsnamn</label>
 <input
@@ -5913,6 +5913,11 @@ $('uploadForm').addEventListener('submit', async event => {
   }
   const meetingId = $('documentsMeetingSelect').value;
   const file = $('documentFile').files[0];
+  if (file && /\.docx?$/i.test(file.name)) {
+    message('Word-dokument (.doc och .docx) stöds inte längre. Spara dokumentet som PDF och ladda upp PDF-filen i stället.', 'error');
+    $('documentFile').value = '';
+    return;
+  }
   if (!meetingId || !file) {
     message('Välj möte och fil.', 'error');
     return;
@@ -7436,6 +7441,10 @@ async function editDocument(doc) {
     if(isExcelDocument(doc)){await openExcelDocument(doc,path);return;}
     const name=String(doc.file_name||doc.name||doc.display_name||'').toLowerCase();
     const title=doc.display_name||doc.file_name||'Dokument';
+    if (/\.docx?$/.test(name)) {
+      message('Word-dokument kan inte längre visas i portalen. Be administratören om en PDF-version.', 'error');
+      return;
+    }
     try{
       if(/\.(pdf)$/.test(name)){
         message('Hämtar PDF för visning…','ok');
