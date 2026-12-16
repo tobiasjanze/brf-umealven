@@ -7437,7 +7437,7 @@ async function editDocument(doc) {
         if(error||!blob)throw new Error(error?.message||'Word-filen kunde inte hämtas.');
         const preview=document.createElement('div');
         preview.className='brf-docx-preview';
-        preview.style.cssText='min-height:100%;width:max-content;min-width:100%;box-sizing:border-box;padding:12px 8px 24px;overflow:visible;background:#eef1f4;touch-action:pan-y;-webkit-user-select:none;user-select:none;';
+        preview.style.cssText='min-height:100%;width:max-content;min-width:100%;box-sizing:border-box;padding:12px 8px 24px;overflow:visible;background:#eef1f4;touch-action:none;-webkit-user-select:none;user-select:none;';
 
         const previewStyles=document.createElement('style');
         previewStyles.textContent=`
@@ -7488,9 +7488,10 @@ async function editDocument(doc) {
         // Anpassa sidan till mobilbredd och behåll användarens zoomnivå.
         // Två fingrar zoomar mjukt runt mittpunkten utan att läspositionen hoppar.
         let wordUserZoom=1;
-        let wordPinch=null;
-        let wordGestureStart=null;
+        let wordPointers=new Map();
+        let wordGesture=null;
         let wordZoomFrame=0;
+        let wordPanPoint=null;
         const wordPages=()=>Array.from(preview.querySelectorAll('.docx'));
         const applyWordZoom=()=>{
           wordPages().forEach(page=>{
@@ -7512,21 +7513,14 @@ async function editDocument(doc) {
           });
           applyWordZoom();
         };
-        const wordTouchDistance=touches=>{
-          const dx=touches[0].clientX-touches[1].clientX;
-          const dy=touches[0].clientY-touches[1].clientY;
-          return Math.hypot(dx,dy);
-        };
-        const wordTouchMidpoint=touches=>({
-          x:(touches[0].clientX+touches[1].clientX)/2,
-          y:(touches[0].clientY+touches[1].clientY)/2
-        });
+        const wordDistance=points=>Math.hypot(points[0].x-points[1].x,points[0].y-points[1].y);
+        const wordMidpoint=points=>({x:(points[0].x+points[1].x)/2,y:(points[0].y+points[1].y)/2});
         const wordAnchorAt=point=>{
           const hit=document.elementFromPoint(point.x,point.y);
           let page=hit?.closest?.('.brf-docx-preview .docx');
           if(!page)page=wordPages().find(p=>{
-            const r=p.getBoundingClientRect();
-            return point.y>=r.top&&point.y<=r.bottom;
+            const rect=p.getBoundingClientRect();
+            return point.y>=rect.top&&point.y<=rect.bottom;
           })||wordPages()[0];
           if(!page)return null;
           const rect=page.getBoundingClientRect();
@@ -7535,10 +7529,8 @@ async function editDocument(doc) {
         const keepWordAnchor=(anchor,point)=>{
           if(!anchor?.page?.isConnected)return;
           const rect=anchor.page.getBoundingClientRect();
-          const x=rect.left+anchor.rx*rect.width;
-          const y=rect.top+anchor.ry*rect.height;
-          wordReader.body.scrollLeft+=x-point.x;
-          wordReader.body.scrollTop+=y-point.y;
+          wordReader.body.scrollLeft+=rect.left+anchor.rx*rect.width-point.x;
+          wordReader.body.scrollTop+=rect.top+anchor.ry*rect.height-point.y;
         };
         const queueWordZoom=(anchor,point)=>{
           if(wordZoomFrame)cancelAnimationFrame(wordZoomFrame);
@@ -7548,48 +7540,62 @@ async function editDocument(doc) {
             keepWordAnchor(anchor,point);
           });
         };
-        // iOS Safari och hemskärmswebbappen kan hantera tvåfingersgester olika.
-        // Fånga touch-händelser i capture-fasen så de inte försvinner i dokumentets layout.
-        const wordTouchStart=event=>{
-          if(event.touches.length!==2)return;
+        const wordPointerDown=event=>{
+          if(event.pointerType!=='touch')return;
           event.preventDefault();
-          const mid=wordTouchMidpoint(event.touches);
-          wordPinch={
-            distance:Math.max(1,wordTouchDistance(event.touches)),
-            zoom:wordUserZoom,
-            anchor:wordAnchorAt(mid)
-          };
+          try{wordReader.body.setPointerCapture(event.pointerId);}catch(_){}
+          wordPointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
+          if(wordPointers.size===1){
+            wordPanPoint={x:event.clientX,y:event.clientY};
+            wordGesture=null;
+          }else if(wordPointers.size===2){
+            const pts=Array.from(wordPointers.values());
+            const mid=wordMidpoint(pts);
+            wordGesture={
+              distance:Math.max(1,wordDistance(pts)),
+              zoom:wordUserZoom,
+              anchor:wordAnchorAt(mid)
+            };
+            wordPanPoint=null;
+          }
         };
-        const wordTouchMove=event=>{
-          if(event.touches.length!==2||!wordPinch)return;
+        const wordPointerMove=event=>{
+          if(!wordPointers.has(event.pointerId))return;
           event.preventDefault();
-          const mid=wordTouchMidpoint(event.touches);
-          const distance=wordTouchDistance(event.touches);
-          wordUserZoom=Math.max(1,Math.min(3,wordPinch.zoom*distance/wordPinch.distance));
-          queueWordZoom(wordPinch.anchor,mid);
+          const previous=wordPointers.get(event.pointerId);
+          wordPointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
+          if(wordPointers.size>=2&&wordGesture){
+            const pts=Array.from(wordPointers.values()).slice(0,2);
+            const mid=wordMidpoint(pts);
+            const ratio=wordDistance(pts)/wordGesture.distance;
+            wordUserZoom=Math.max(1,Math.min(3,wordGesture.zoom*ratio));
+            queueWordZoom(wordGesture.anchor,mid);
+          }else if(wordPointers.size===1&&wordPanPoint){
+            const dx=event.clientX-previous.x;
+            const dy=event.clientY-previous.y;
+            wordReader.body.scrollLeft-=dx;
+            wordReader.body.scrollTop-=dy;
+            wordPanPoint={x:event.clientX,y:event.clientY};
+          }
         };
-        const wordTouchEnd=event=>{
-          if(event.touches.length<2)wordPinch=null;
+        const wordPointerEnd=event=>{
+          wordPointers.delete(event.pointerId);
+          if(wordPointers.size<2)wordGesture=null;
+          if(wordPointers.size===1){
+            const remaining=Array.from(wordPointers.values())[0];
+            wordPanPoint={x:remaining.x,y:remaining.y};
+          }else if(wordPointers.size===0){
+            wordPanPoint=null;
+            wordGesture=null;
+          }
+          try{wordReader.body.releasePointerCapture(event.pointerId);}catch(_){}
         };
-        wordReader.overlay.addEventListener('touchstart',wordTouchStart,{capture:true,passive:false});
-        wordReader.overlay.addEventListener('touchmove',wordTouchMove,{capture:true,passive:false});
-        wordReader.overlay.addEventListener('touchend',wordTouchEnd,{capture:true,passive:true});
-        wordReader.overlay.addEventListener('touchcancel',()=>{wordPinch=null;},{capture:true,passive:true});
-        // Extra stöd för WebKit:s inbyggda gesture-events, särskilt i iOS webbappar.
-        preview.addEventListener('gesturestart',event=>{
-          event.preventDefault();
-          const point={x:event.clientX||wordReader.body.getBoundingClientRect().left+wordReader.body.clientWidth/2,y:event.clientY||wordReader.body.getBoundingClientRect().top+wordReader.body.clientHeight/2};
-          wordGestureStart={zoom:wordUserZoom,anchor:wordAnchorAt(point),point};
-        },{passive:false});
-        preview.addEventListener('gesturechange',event=>{
-          if(!wordGestureStart)return;
-          event.preventDefault();
-          const point={x:event.clientX||wordGestureStart.point.x,y:event.clientY||wordGestureStart.point.y};
-          wordUserZoom=Math.max(1,Math.min(3,wordGestureStart.zoom*(Number(event.scale)||1)));
-          queueWordZoom(wordGestureStart.anchor,point);
-        },{passive:false});
-        const finishWordGesture=()=>{wordGestureStart=null;};
-        preview.addEventListener('gestureend',finishWordGesture,{passive:true});
+        wordReader.body.style.touchAction='none';
+        wordReader.body.style.overscrollBehavior='contain';
+        wordReader.body.addEventListener('pointerdown',wordPointerDown,{capture:true});
+        wordReader.body.addEventListener('pointermove',wordPointerMove,{capture:true});
+        wordReader.body.addEventListener('pointerup',wordPointerEnd,{capture:true});
+        wordReader.body.addEventListener('pointercancel',wordPointerEnd,{capture:true});
         requestAnimationFrame(fitWordPages);
         if(typeof ResizeObserver!=='undefined'){
           const wordResizeObserver=new ResizeObserver(()=>{
