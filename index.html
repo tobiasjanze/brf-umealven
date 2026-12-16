@@ -7135,31 +7135,40 @@ async function editDocument(doc) {
     toolbar.append(minus,label,plus,reset);pages.prepend(toolbar);
     let zoom=1, baseScale=1, renderBusy=false, rerenderQueued=false, pinchStart=null, pinchRenderPending=false, pinchFrame=0;
     const canvasRecords=[];
+    function pointInsideCanvas(point){
+      const hit=document.elementFromPoint(point.x,point.y);
+      let rec=canvasRecords.find(r=>r.canvas===hit||r.canvas.contains(hit));
+      if(!rec)rec=canvasRecords.find(r=>{
+        const rect=r.canvas.getBoundingClientRect();
+        return point.x>=rect.left&&point.x<=rect.right&&point.y>=rect.top&&point.y<=rect.bottom;
+      });
+      if(!rec)return null;
+      const rect=rec.canvas.getBoundingClientRect();
+      return {rec,rx:Math.max(0,Math.min(1,(point.x-rect.left)/Math.max(1,rect.width))),ry:Math.max(0,Math.min(1,(point.y-rect.top)/Math.max(1,rect.height)))};
+    }
     function applyPinchPreview(){
       pinchFrame=0;
       if(!pinchStart||!reader.overlay.isConnected)return;
       const factor=zoom/pinchStart.renderedZoom;
-      canvasRecords.forEach(rec=>{rec.canvas.style.transform='scale('+factor+')';rec.canvas.style.transformOrigin='left top';});
+      canvasRecords.forEach(rec=>{
+        rec.canvas.style.transform='scale('+factor+')';
+        rec.canvas.style.transformOrigin=pinchStart.anchor&&rec===pinchStart.anchor.rec
+          ?(pinchStart.anchor.rx*100+'% '+pinchStart.anchor.ry*100+'%')
+          :'left top';
+      });
     }
     function clearPinchPreview(){
       canvasRecords.forEach(rec=>{rec.canvas.style.transform='';rec.canvas.style.transformOrigin='';});
     }
     async function renderAll(preservePosition=false){
       if(renderBusy){rerenderQueued=true;return;}
-      // Vid pinch-zoom: spara vilken sida och vilken punkt på sidan som låg
-      // vid scrollpositionen, så layoutförändringen inte flyttar läsaren.
+      // Bevara exakt den punkt på sidan som användaren zoomade kring,
+      // både horisontellt och vertikalt.
       let scrollAnchor=null;
-      if(preservePosition&&canvasRecords.length){
+      if(preservePosition&&pinchStart?.anchor){
         const bodyRect=reader.body.getBoundingClientRect();
-        const bodyScroll=reader.body.scrollTop;
-        const visibleY=bodyScroll;
-        let rec=canvasRecords.find(r=>{
-          const top=r.canvas.getBoundingClientRect().top-bodyRect.top+bodyScroll;
-          return top+r.canvas.offsetHeight>visibleY;
-        })||canvasRecords[canvasRecords.length-1];
-        const pageTop=rec.canvas.getBoundingClientRect().top-bodyRect.top+bodyScroll;
-        const pageHeight=Math.max(1,rec.canvas.offsetHeight);
-        scrollAnchor={rec,relative:Math.max(0,Math.min(1,(visibleY-pageTop)/pageHeight))};
+        const point=pinchStart.midpoint;
+        scrollAnchor={...pinchStart.anchor,screenX:point.x-bodyRect.left,screenY:point.y-bodyRect.top};
       }
       renderBusy=true;rerenderQueued=false;
       try{
@@ -7177,9 +7186,12 @@ async function editDocument(doc) {
           rec.canvas=nextCanvas;
         }
         if(scrollAnchor&&reader.overlay.isConnected){
+          const rect=scrollAnchor.rec.canvas.getBoundingClientRect();
+          const targetX=rect.left+scrollAnchor.rx*rect.width;
+          const targetY=rect.top+scrollAnchor.ry*rect.height;
           const bodyRect=reader.body.getBoundingClientRect();
-          const newPageTop=scrollAnchor.rec.canvas.getBoundingClientRect().top-bodyRect.top+reader.body.scrollTop;
-          reader.body.scrollTop=newPageTop+scrollAnchor.relative*scrollAnchor.rec.canvas.offsetHeight;
+          reader.body.scrollLeft+=targetX-(bodyRect.left+scrollAnchor.screenX);
+          reader.body.scrollTop+=targetY-(bodyRect.top+scrollAnchor.screenY);
         }
       }catch(err){console.error('PDF zoom-rendering:',err);}
       finally{
@@ -7197,26 +7209,32 @@ async function editDocument(doc) {
     reset.addEventListener('click',()=>setZoom(1));
     reader.body.addEventListener('touchstart',e=>{
       if(e.touches.length===2){
+        const midpoint={x:(e.touches[0].clientX+e.touches[1].clientX)/2,y:(e.touches[0].clientY+e.touches[1].clientY)/2};
         const distance=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);
-        pinchStart={distance,zoom,renderedZoom:zoom};
+        pinchStart={distance,zoom,renderedZoom:zoom,midpoint,anchor:pointInsideCanvas(midpoint)};
       }
     },{passive:true});
     reader.body.addEventListener('touchmove',e=>{
       if(e.touches.length===2&&pinchStart){
         e.preventDefault();
+        const midpoint={x:(e.touches[0].clientX+e.touches[1].clientX)/2,y:(e.touches[0].clientY+e.touches[1].clientY)/2};
         const d=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);
         zoom=Math.max(1,Math.min(4,pinchStart.zoom*(d/pinchStart.distance)));
         label.textContent=Math.round(zoom*100)+'%';
+        pinchStart.midpoint=midpoint;
         if(!pinchFrame)pinchFrame=requestAnimationFrame(applyPinchPreview);
         pinchRenderPending=true;
       }
     },{passive:false});
     const finishPinch=()=>{
       if(!pinchStart)return;
-      pinchStart=null;
       if(pinchFrame){cancelAnimationFrame(pinchFrame);pinchFrame=0;}
       clearPinchPreview();
-      if(pinchRenderPending){pinchRenderPending=false;renderAll(true);}
+      if(pinchRenderPending){
+        pinchRenderPending=false;
+        renderAll(true);
+      }
+      pinchStart=null;
     };
     reader.body.addEventListener('touchend',e=>{if(e.touches.length<2)finishPinch();},{passive:true});
     reader.body.addEventListener('touchcancel',finishPinch,{passive:true});
