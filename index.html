@@ -7596,7 +7596,7 @@ async function editDocument(doc) {
             const a=touchPoint(event.touches[0]),b=touchPoint(event.touches[1]);
             const point=touchMidpoint(a,b);
             const ratio=touchDistance(a,b)/wordTouchGesture.distance;
-            wordUserZoom=Math.max(1,Math.min(3,wordTouchGesture.zoom*ratio));
+            wordUserZoom=Math.max(0.35,Math.min(3,wordTouchGesture.zoom*ratio));
             if(wordZoomFrame)cancelAnimationFrame(wordZoomFrame);
             wordZoomFrame=requestAnimationFrame(()=>{
               wordZoomFrame=0;
