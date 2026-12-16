@@ -7461,7 +7461,7 @@ async function editDocument(doc) {
         previewStyles.textContent=`
           .brf-docx-preview .docx-wrapper{display:flex!important;flex-direction:column!important;align-items:flex-start!important;justify-content:flex-start!important;background:transparent!important;padding:0!important;width:max-content!important;min-width:100%!important;max-width:none!important;box-sizing:border-box!important;overflow:visible!important;}
           .brf-docx-preview .brf-docx-page-viewport{position:relative;display:block;flex:0 0 auto;margin:0 0 18px 0;overflow:visible;}
-          .brf-docx-preview .docx{position:absolute!important;left:0!important;top:0!important;margin:0!important;max-width:none!important;transform-origin:top left!important;box-shadow:0 2px 10px rgba(20,35,50,.16);}
+          .brf-docx-preview .docx{position:relative!important;left:auto!important;top:auto!important;margin:0!important;max-width:none!important;transform:none!important;transform-origin:top left!important;box-shadow:0 2px 10px rgba(20,35,50,.16);}
           .brf-docx-preview .docx table{max-width:100%;}
           .brf-docx-preview img{max-width:100%;height:auto;}
           @media(max-width:700px){.brf-docx-preview{padding-left:4px!important;padding-right:4px!important;}}
@@ -7530,11 +7530,13 @@ async function editDocument(doc) {
             viewport.className='brf-docx-page-viewport';
             viewport.dataset.baseWidth=String(baseWidth);
             viewport.dataset.baseHeight=String(baseHeight);
-            page.style.setProperty('position','absolute','important');
-            page.style.setProperty('left','0','important');
-            page.style.setProperty('top','0','important');
+            page.style.setProperty('position','relative','important');
+            page.style.setProperty('left','auto','important');
+            page.style.setProperty('top','auto','important');
             page.style.setProperty('margin','0','important');
+            page.style.setProperty('transform','none','important');
             page.style.setProperty('transform-origin','top left','important');
+            page.style.setProperty('zoom','1','important');
             page.parentNode.insertBefore(viewport,page);
             viewport.appendChild(page);
           });
@@ -7547,10 +7549,17 @@ async function editDocument(doc) {
             if(!baseWidth||!baseHeight)return;
             const fitScale=Math.min(1,availableWidth/baseWidth);
             const scale=fitScale*wordUserZoom;
+            // CSS zoom changes the page's actual layout size, avoiding iOS transform/scroll mismatch.
             viewport.style.width=Math.ceil(baseWidth*scale)+'px';
             viewport.style.height=Math.ceil(baseHeight*scale)+'px';
             const page=viewport.querySelector('.docx');
-            if(page)page.style.setProperty('transform','scale('+scale+')','important');
+            if(page){
+              page.style.setProperty('transform','none','important');
+              page.style.setProperty('zoom',String(scale),'important');
+              page.style.setProperty('width',baseWidth+'px','important');
+              page.style.setProperty('min-width',baseWidth+'px','important');
+              page.style.setProperty('max-width','none','important');
+            }
           });
           wordZoomLabel.textContent=Math.round(wordUserZoom*100)+'%';
         };
