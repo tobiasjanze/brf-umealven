@@ -7592,17 +7592,9 @@ async function editDocument(doc) {
           event.preventDefault();
           const previous=wordPointers.get(event.pointerId);
           wordPointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
-          if(wordPointers.size>=2&&wordGesture){
-            const points=wordPoints();
-            const midpoint=wordMidpoint(points);
-            const ratio=wordDistance(points)/wordGesture.distance;
-            wordUserZoom=Math.max(1,Math.min(3,wordGesture.zoom*ratio));
-            if(wordZoomFrame)cancelAnimationFrame(wordZoomFrame);
-            wordZoomFrame=requestAnimationFrame(()=>{
-              wordZoomFrame=0;
-              applyWordZoom();
-              keepWordAnchor(wordGesture?.anchor,midpoint);
-            });
+          if(wordPointers.size>=2){
+            // iOS pinch scaling is handled by Safari's native gesture events below.
+            // Do not run a competing pointer-distance zoom calculation here.
           }else if(wordPointers.size===1){
             const dx=event.clientX-previous.x;
             const dy=event.clientY-previous.y;
@@ -7616,6 +7608,40 @@ async function editDocument(doc) {
           if(wordPointers.size<2)wordGesture=null;
           try{wordReader.overlay.releasePointerCapture(event.pointerId);}catch(_){}
         };
+        // Safari on iPhone reports pinch gestures through WebKit gesture events.
+        // Use its native scale value; pointer events remain responsible only for one-finger panning.
+        let wordNativeGesture=null;
+        const wordGestureStart=event=>{
+          if(!wordReader.body.contains(event.target))return;
+          event.preventDefault();
+          const point={x:event.clientX,y:event.clientY};
+          wordNativeGesture={
+            zoom:wordUserZoom,
+            point,
+            anchor:wordAnchorAt(point)
+          };
+        };
+        const wordGestureChange=event=>{
+          if(!wordNativeGesture)return;
+          event.preventDefault();
+          const scale=Number(event.scale)||1;
+          wordUserZoom=Math.max(1,Math.min(3,wordNativeGesture.zoom*scale));
+          if(wordZoomFrame)cancelAnimationFrame(wordZoomFrame);
+          wordZoomFrame=requestAnimationFrame(()=>{
+            wordZoomFrame=0;
+            applyWordZoom();
+            keepWordAnchor(wordNativeGesture?.anchor,wordNativeGesture?.point);
+          });
+        };
+        const wordGestureEnd=event=>{
+          event.preventDefault();
+          wordNativeGesture=null;
+        };
+        ['gesturestart','gesturechange','gestureend'].forEach(type=>{
+          wordReader.overlay.addEventListener(type,
+            type==='gesturestart'?wordGestureStart:type==='gesturechange'?wordGestureChange:wordGestureEnd,
+            {capture:true,passive:false});
+        });
         wordReader.overlay.style.touchAction='none';
         wordReader.body.style.touchAction='none';
         wordReader.body.style.overflowX='auto';
