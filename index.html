@@ -7437,7 +7437,7 @@ async function editDocument(doc) {
         if(error||!blob)throw new Error(error?.message||'Word-filen kunde inte hämtas.');
         const preview=document.createElement('div');
         preview.className='brf-docx-preview';
-        preview.style.cssText='min-height:100%;width:max-content;min-width:100%;box-sizing:border-box;padding:12px 8px 24px;overflow:visible;background:#eef1f4;touch-action:pan-x pan-y;';
+        preview.style.cssText='min-height:100%;width:max-content;min-width:100%;box-sizing:border-box;padding:12px 8px 24px;overflow:visible;background:#eef1f4;touch-action:pan-y;-webkit-user-select:none;user-select:none;';
 
         const previewStyles=document.createElement('style');
         previewStyles.textContent=`
@@ -7488,8 +7488,8 @@ async function editDocument(doc) {
         // Anpassa sidan till mobilbredd och behåll användarens zoomnivå.
         // Två fingrar zoomar mjukt runt mittpunkten utan att läspositionen hoppar.
         let wordUserZoom=1;
-        let wordFitScale=1;
         let wordPinch=null;
+        let wordGestureStart=null;
         let wordZoomFrame=0;
         const wordPages=()=>Array.from(preview.querySelectorAll('.docx'));
         const applyWordZoom=()=>{
@@ -7532,7 +7532,7 @@ async function editDocument(doc) {
           const rect=page.getBoundingClientRect();
           return {page,rx:Math.max(0,Math.min(1,(point.x-rect.left)/Math.max(1,rect.width))),ry:Math.max(0,Math.min(1,(point.y-rect.top)/Math.max(1,rect.height)))};
         };
-        const keepWordAnchor= (anchor,point)=>{
+        const keepWordAnchor=(anchor,point)=>{
           if(!anchor?.page?.isConnected)return;
           const rect=anchor.page.getBoundingClientRect();
           const x=rect.left+anchor.rx*rect.width;
@@ -7540,30 +7540,56 @@ async function editDocument(doc) {
           wordReader.body.scrollLeft+=x-point.x;
           wordReader.body.scrollTop+=y-point.y;
         };
-        wordReader.body.addEventListener('touchstart',event=>{
-          if(event.touches.length!==2)return;
-          const mid=wordTouchMidpoint(event.touches);
-          wordPinch={distance:Math.max(1,wordTouchDistance(event.touches)),zoom:wordUserZoom,mid,anchor:wordAnchorAt(mid)};
-        },{passive:true});
-        wordReader.body.addEventListener('touchmove',event=>{
-          if(event.touches.length!==2||!wordPinch)return;
-          event.preventDefault();
-          const mid=wordTouchMidpoint(event.touches);
-          const distance=wordTouchDistance(event.touches);
-          const nextZoom=Math.max(1,Math.min(3,wordPinch.zoom*distance/wordPinch.distance));
-          wordUserZoom=nextZoom;
+        const queueWordZoom=(anchor,point)=>{
           if(wordZoomFrame)cancelAnimationFrame(wordZoomFrame);
           wordZoomFrame=requestAnimationFrame(()=>{
             wordZoomFrame=0;
             applyWordZoom();
-            keepWordAnchor(wordPinch?.anchor,mid);
+            keepWordAnchor(anchor,point);
           });
-        },{passive:false});
-        const finishWordPinch=event=>{
+        };
+        // iOS Safari och hemskärmswebbappen kan hantera tvåfingersgester olika.
+        // Fånga touch-händelser i capture-fasen så de inte försvinner i dokumentets layout.
+        const wordTouchStart=event=>{
+          if(event.touches.length!==2)return;
+          event.preventDefault();
+          const mid=wordTouchMidpoint(event.touches);
+          wordPinch={
+            distance:Math.max(1,wordTouchDistance(event.touches)),
+            zoom:wordUserZoom,
+            anchor:wordAnchorAt(mid)
+          };
+        };
+        const wordTouchMove=event=>{
+          if(event.touches.length!==2||!wordPinch)return;
+          event.preventDefault();
+          const mid=wordTouchMidpoint(event.touches);
+          const distance=wordTouchDistance(event.touches);
+          wordUserZoom=Math.max(1,Math.min(3,wordPinch.zoom*distance/wordPinch.distance));
+          queueWordZoom(wordPinch.anchor,mid);
+        };
+        const wordTouchEnd=event=>{
           if(event.touches.length<2)wordPinch=null;
         };
-        wordReader.body.addEventListener('touchend',finishWordPinch,{passive:true});
-        wordReader.body.addEventListener('touchcancel',()=>{wordPinch=null;},{passive:true});
+        wordReader.overlay.addEventListener('touchstart',wordTouchStart,{capture:true,passive:false});
+        wordReader.overlay.addEventListener('touchmove',wordTouchMove,{capture:true,passive:false});
+        wordReader.overlay.addEventListener('touchend',wordTouchEnd,{capture:true,passive:true});
+        wordReader.overlay.addEventListener('touchcancel',()=>{wordPinch=null;},{capture:true,passive:true});
+        // Extra stöd för WebKit:s inbyggda gesture-events, särskilt i iOS webbappar.
+        preview.addEventListener('gesturestart',event=>{
+          event.preventDefault();
+          const point={x:event.clientX||wordReader.body.getBoundingClientRect().left+wordReader.body.clientWidth/2,y:event.clientY||wordReader.body.getBoundingClientRect().top+wordReader.body.clientHeight/2};
+          wordGestureStart={zoom:wordUserZoom,anchor:wordAnchorAt(point),point};
+        },{passive:false});
+        preview.addEventListener('gesturechange',event=>{
+          if(!wordGestureStart)return;
+          event.preventDefault();
+          const point={x:event.clientX||wordGestureStart.point.x,y:event.clientY||wordGestureStart.point.y};
+          wordUserZoom=Math.max(1,Math.min(3,wordGestureStart.zoom*(Number(event.scale)||1)));
+          queueWordZoom(wordGestureStart.anchor,point);
+        },{passive:false});
+        const finishWordGesture=()=>{wordGestureStart=null;};
+        preview.addEventListener('gestureend',finishWordGesture,{passive:true});
         requestAnimationFrame(fitWordPages);
         if(typeof ResizeObserver!=='undefined'){
           const wordResizeObserver=new ResizeObserver(()=>{
