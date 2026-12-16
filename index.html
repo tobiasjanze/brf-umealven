@@ -7441,8 +7441,9 @@ async function editDocument(doc) {
 
         const previewStyles=document.createElement('style');
         previewStyles.textContent=`
-          .brf-docx-preview .docx-wrapper{background:transparent!important;padding:0!important;width:max-content!important;min-width:100%!important;max-width:none!important;box-sizing:border-box!important;overflow:visible!important;align-items:center!important;}
-          .brf-docx-preview .docx{margin:0 auto 18px!important;max-width:none!important;flex:0 0 auto!important;box-shadow:0 2px 10px rgba(20,35,50,.16);transform-origin:top center;}
+          .brf-docx-preview .docx-wrapper{display:flex!important;flex-direction:column!important;align-items:flex-start!important;justify-content:flex-start!important;background:transparent!important;padding:0!important;width:max-content!important;min-width:100%!important;max-width:none!important;box-sizing:border-box!important;overflow:visible!important;}
+          .brf-docx-preview .brf-docx-page-viewport{position:relative;display:block;flex:0 0 auto;margin:0 0 18px 0;overflow:visible;}
+          .brf-docx-preview .docx{position:absolute!important;left:0!important;top:0!important;margin:0!important;max-width:none!important;transform-origin:top left!important;box-shadow:0 2px 10px rgba(20,35,50,.16);}
           .brf-docx-preview .docx table{max-width:100%;}
           .brf-docx-preview img{max-width:100%;height:auto;}
           @media(max-width:700px){.brf-docx-preview{padding-left:4px!important;padding-right:4px!important;}}
@@ -7491,28 +7492,49 @@ async function editDocument(doc) {
         let wordPointers=new Map();
         let wordGesture=null;
         let wordZoomFrame=0;
-        let wordPanPoint=null;
+        let wordViewportObserver=null;
         const wordPages=()=>Array.from(preview.querySelectorAll('.docx'));
+        // Wrap each rendered page in a real layout box. CSS transforms alone do not
+        // reserve scrollable width/height on iOS, so the wrapper owns those dimensions.
+        const prepareWordPages=()=>{
+          preview.querySelectorAll('.docx').forEach(page=>{
+            if(page.parentElement?.classList.contains('brf-docx-page-viewport'))return;
+            const baseWidth=page.offsetWidth;
+            const baseHeight=page.offsetHeight;
+            if(!baseWidth||!baseHeight)return;
+            const viewport=document.createElement('div');
+            viewport.className='brf-docx-page-viewport';
+            viewport.dataset.baseWidth=String(baseWidth);
+            viewport.dataset.baseHeight=String(baseHeight);
+            page.style.setProperty('position','absolute','important');
+            page.style.setProperty('left','0','important');
+            page.style.setProperty('top','0','important');
+            page.style.setProperty('margin','0','important');
+            page.style.setProperty('transform-origin','top left','important');
+            page.parentNode.insertBefore(viewport,page);
+            viewport.appendChild(page);
+          });
+        };
         const applyWordZoom=()=>{
-          wordPages().forEach(page=>{
-            const baseWidth=Number(page.dataset.brfBaseWidth)||page.offsetWidth;
-            if(baseWidth>0){
-              page.dataset.brfBaseWidth=String(baseWidth);
-              const fit=Math.min(1,Math.max(0.1,(wordReader.body.clientWidth-16)/baseWidth));
-              page.style.zoom=String(fit*wordUserZoom);
-            }
+          const availableWidth=Math.max(160,wordReader.body.clientWidth-24);
+          preview.querySelectorAll('.brf-docx-page-viewport').forEach(viewport=>{
+            const baseWidth=Number(viewport.dataset.baseWidth);
+            const baseHeight=Number(viewport.dataset.baseHeight);
+            if(!baseWidth||!baseHeight)return;
+            const fitScale=Math.min(1,availableWidth/baseWidth);
+            const scale=fitScale*wordUserZoom;
+            viewport.style.width=Math.ceil(baseWidth*scale)+'px';
+            viewport.style.height=Math.ceil(baseHeight*scale)+'px';
+            const page=viewport.querySelector('.docx');
+            if(page)page.style.setProperty('transform','scale('+scale+')','important');
           });
         };
         const fitWordPages=()=>{
           if(!wordReader.overlay.isConnected)return;
-          wordPages().forEach(page=>{
-            if(!page.dataset.brfBaseWidth){
-              page.style.zoom='1';
-              page.dataset.brfBaseWidth=String(page.offsetWidth);
-            }
-          });
+          prepareWordPages();
           applyWordZoom();
         };
+        const wordPoints=()=>Array.from(wordPointers.values()).slice(0,2);
         const wordDistance=points=>Math.hypot(points[0].x-points[1].x,points[0].y-points[1].y);
         const wordMidpoint=points=>({x:(points[0].x+points[1].x)/2,y:(points[0].y+points[1].y)/2});
         const wordAnchorAt=point=>{
@@ -7532,31 +7554,19 @@ async function editDocument(doc) {
           wordReader.body.scrollLeft+=rect.left+anchor.rx*rect.width-point.x;
           wordReader.body.scrollTop+=rect.top+anchor.ry*rect.height-point.y;
         };
-        const queueWordZoom=(anchor,point)=>{
-          if(wordZoomFrame)cancelAnimationFrame(wordZoomFrame);
-          wordZoomFrame=requestAnimationFrame(()=>{
-            wordZoomFrame=0;
-            applyWordZoom();
-            keepWordAnchor(anchor,point);
-          });
-        };
         const wordPointerDown=event=>{
-          if(event.pointerType!=='touch')return;
+          if(event.pointerType!=='touch'||!wordReader.body.contains(event.target))return;
           event.preventDefault();
-          try{wordReader.body.setPointerCapture(event.pointerId);}catch(_){}
+          try{wordReader.overlay.setPointerCapture(event.pointerId);}catch(_){}
           wordPointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
-          if(wordPointers.size===1){
-            wordPanPoint={x:event.clientX,y:event.clientY};
-            wordGesture=null;
-          }else if(wordPointers.size===2){
-            const pts=Array.from(wordPointers.values());
-            const mid=wordMidpoint(pts);
+          if(wordPointers.size===2){
+            const points=wordPoints();
+            const midpoint=wordMidpoint(points);
             wordGesture={
-              distance:Math.max(1,wordDistance(pts)),
+              distance:Math.max(1,wordDistance(points)),
               zoom:wordUserZoom,
-              anchor:wordAnchorAt(mid)
+              anchor:wordAnchorAt(midpoint)
             };
-            wordPanPoint=null;
           }
         };
         const wordPointerMove=event=>{
@@ -7565,44 +7575,46 @@ async function editDocument(doc) {
           const previous=wordPointers.get(event.pointerId);
           wordPointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
           if(wordPointers.size>=2&&wordGesture){
-            const pts=Array.from(wordPointers.values()).slice(0,2);
-            const mid=wordMidpoint(pts);
-            const ratio=wordDistance(pts)/wordGesture.distance;
+            const points=wordPoints();
+            const midpoint=wordMidpoint(points);
+            const ratio=wordDistance(points)/wordGesture.distance;
             wordUserZoom=Math.max(1,Math.min(3,wordGesture.zoom*ratio));
-            queueWordZoom(wordGesture.anchor,mid);
-          }else if(wordPointers.size===1&&wordPanPoint){
+            if(wordZoomFrame)cancelAnimationFrame(wordZoomFrame);
+            wordZoomFrame=requestAnimationFrame(()=>{
+              wordZoomFrame=0;
+              applyWordZoom();
+              keepWordAnchor(wordGesture?.anchor,midpoint);
+            });
+          }else if(wordPointers.size===1){
             const dx=event.clientX-previous.x;
             const dy=event.clientY-previous.y;
+            // Direct drag-to-pan, in both directions, on the scroll container.
             wordReader.body.scrollLeft-=dx;
             wordReader.body.scrollTop-=dy;
-            wordPanPoint={x:event.clientX,y:event.clientY};
           }
         };
         const wordPointerEnd=event=>{
           wordPointers.delete(event.pointerId);
           if(wordPointers.size<2)wordGesture=null;
-          if(wordPointers.size===1){
-            const remaining=Array.from(wordPointers.values())[0];
-            wordPanPoint={x:remaining.x,y:remaining.y};
-          }else if(wordPointers.size===0){
-            wordPanPoint=null;
-            wordGesture=null;
-          }
-          try{wordReader.body.releasePointerCapture(event.pointerId);}catch(_){}
+          try{wordReader.overlay.releasePointerCapture(event.pointerId);}catch(_){}
         };
+        wordReader.overlay.style.touchAction='none';
         wordReader.body.style.touchAction='none';
+        wordReader.body.style.overflowX='auto';
+        wordReader.body.style.overflowY='auto';
         wordReader.body.style.overscrollBehavior='contain';
-        wordReader.body.addEventListener('pointerdown',wordPointerDown,{capture:true});
-        wordReader.body.addEventListener('pointermove',wordPointerMove,{capture:true});
-        wordReader.body.addEventListener('pointerup',wordPointerEnd,{capture:true});
-        wordReader.body.addEventListener('pointercancel',wordPointerEnd,{capture:true});
+        ['pointerdown','pointermove','pointerup','pointercancel'].forEach(type=>{
+          wordReader.overlay.addEventListener(type,
+            type==='pointerdown'?wordPointerDown:type==='pointermove'?wordPointerMove:wordPointerEnd,
+            {capture:true,passive:false});
+        });
         requestAnimationFrame(fitWordPages);
         if(typeof ResizeObserver!=='undefined'){
-          const wordResizeObserver=new ResizeObserver(()=>{
-            if(!wordReader.overlay.isConnected){wordResizeObserver.disconnect();return;}
-            fitWordPages();
+          wordViewportObserver=new ResizeObserver(()=>{
+            if(!wordReader.overlay.isConnected){wordViewportObserver.disconnect();return;}
+            applyWordZoom();
           });
-          wordResizeObserver.observe(wordReader.body);
+          wordViewportObserver.observe(wordReader.body);
         }else{
           window.addEventListener('resize',fitWordPages);
         }
