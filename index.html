@@ -7437,12 +7437,12 @@ async function editDocument(doc) {
         if(error||!blob)throw new Error(error?.message||'Word-filen kunde inte hämtas.');
         const preview=document.createElement('div');
         preview.className='brf-docx-preview';
-        preview.style.cssText='min-height:100%;width:100%;min-width:0;box-sizing:border-box;padding:12px 8px 24px;overflow-x:hidden;overflow-y:visible;background:#eef1f4;';
+        preview.style.cssText='min-height:100%;width:max-content;min-width:100%;box-sizing:border-box;padding:12px 8px 24px;overflow:visible;background:#eef1f4;touch-action:pan-x pan-y;';
 
         const previewStyles=document.createElement('style');
         previewStyles.textContent=`
-          .brf-docx-preview .docx-wrapper{background:transparent!important;padding:0!important;width:100%!important;max-width:100%!important;min-width:0!important;box-sizing:border-box!important;overflow-x:hidden!important;align-items:center!important;}
-          .brf-docx-preview .docx{margin:0 auto 18px!important;max-width:none!important;flex:0 0 auto!important;box-shadow:0 2px 10px rgba(20,35,50,.16);}
+          .brf-docx-preview .docx-wrapper{background:transparent!important;padding:0!important;width:max-content!important;min-width:100%!important;max-width:none!important;box-sizing:border-box!important;overflow:visible!important;align-items:center!important;}
+          .brf-docx-preview .docx{margin:0 auto 18px!important;max-width:none!important;flex:0 0 auto!important;box-shadow:0 2px 10px rgba(20,35,50,.16);transform-origin:top center;}
           .brf-docx-preview .docx table{max-width:100%;}
           .brf-docx-preview img{max-width:100%;height:auto;}
           @media(max-width:700px){.brf-docx-preview{padding-left:4px!important;padding-right:4px!important;}}
@@ -7485,20 +7485,85 @@ async function editDocument(doc) {
         }
         const wordReader=openGenericDocumentReader(title,preview,previewNote+' Utskrift via portalens separata utskriftsfunktion.',()=>downloadOriginalDocument(doc,path));
 
-        // Anpassa varje DOCX-sida till läsfönstrets bredd. CSS zoom skalar
-        // både sidans innehåll och höjd, så tabeller och sidbrytningar följer med.
-        const fitWordPages=()=>{
-          if(!wordReader.overlay.isConnected)return;
-          const availableWidth=Math.max(0,wordReader.body.clientWidth-16);
-          if(!availableWidth)return;
-          preview.querySelectorAll('.docx').forEach(page=>{
-            page.style.zoom='1';
-            const originalWidth=page.offsetWidth;
-            if(originalWidth>0){
-              page.style.zoom=String(Math.min(1,availableWidth/originalWidth));
+        // Anpassa sidan till mobilbredd och behåll användarens zoomnivå.
+        // Två fingrar zoomar mjukt runt mittpunkten utan att läspositionen hoppar.
+        let wordUserZoom=1;
+        let wordFitScale=1;
+        let wordPinch=null;
+        let wordZoomFrame=0;
+        const wordPages=()=>Array.from(preview.querySelectorAll('.docx'));
+        const applyWordZoom=()=>{
+          wordPages().forEach(page=>{
+            const baseWidth=Number(page.dataset.brfBaseWidth)||page.offsetWidth;
+            if(baseWidth>0){
+              page.dataset.brfBaseWidth=String(baseWidth);
+              const fit=Math.min(1,Math.max(0.1,(wordReader.body.clientWidth-16)/baseWidth));
+              page.style.zoom=String(fit*wordUserZoom);
             }
           });
         };
+        const fitWordPages=()=>{
+          if(!wordReader.overlay.isConnected)return;
+          wordPages().forEach(page=>{
+            if(!page.dataset.brfBaseWidth){
+              page.style.zoom='1';
+              page.dataset.brfBaseWidth=String(page.offsetWidth);
+            }
+          });
+          applyWordZoom();
+        };
+        const wordTouchDistance=touches=>{
+          const dx=touches[0].clientX-touches[1].clientX;
+          const dy=touches[0].clientY-touches[1].clientY;
+          return Math.hypot(dx,dy);
+        };
+        const wordTouchMidpoint=touches=>({
+          x:(touches[0].clientX+touches[1].clientX)/2,
+          y:(touches[0].clientY+touches[1].clientY)/2
+        });
+        const wordAnchorAt=point=>{
+          const hit=document.elementFromPoint(point.x,point.y);
+          let page=hit?.closest?.('.brf-docx-preview .docx');
+          if(!page)page=wordPages().find(p=>{
+            const r=p.getBoundingClientRect();
+            return point.y>=r.top&&point.y<=r.bottom;
+          })||wordPages()[0];
+          if(!page)return null;
+          const rect=page.getBoundingClientRect();
+          return {page,rx:Math.max(0,Math.min(1,(point.x-rect.left)/Math.max(1,rect.width))),ry:Math.max(0,Math.min(1,(point.y-rect.top)/Math.max(1,rect.height)))};
+        };
+        const keepWordAnchor= (anchor,point)=>{
+          if(!anchor?.page?.isConnected)return;
+          const rect=anchor.page.getBoundingClientRect();
+          const x=rect.left+anchor.rx*rect.width;
+          const y=rect.top+anchor.ry*rect.height;
+          wordReader.body.scrollLeft+=x-point.x;
+          wordReader.body.scrollTop+=y-point.y;
+        };
+        wordReader.body.addEventListener('touchstart',event=>{
+          if(event.touches.length!==2)return;
+          const mid=wordTouchMidpoint(event.touches);
+          wordPinch={distance:Math.max(1,wordTouchDistance(event.touches)),zoom:wordUserZoom,mid,anchor:wordAnchorAt(mid)};
+        },{passive:true});
+        wordReader.body.addEventListener('touchmove',event=>{
+          if(event.touches.length!==2||!wordPinch)return;
+          event.preventDefault();
+          const mid=wordTouchMidpoint(event.touches);
+          const distance=wordTouchDistance(event.touches);
+          const nextZoom=Math.max(1,Math.min(3,wordPinch.zoom*distance/wordPinch.distance));
+          wordUserZoom=nextZoom;
+          if(wordZoomFrame)cancelAnimationFrame(wordZoomFrame);
+          wordZoomFrame=requestAnimationFrame(()=>{
+            wordZoomFrame=0;
+            applyWordZoom();
+            keepWordAnchor(wordPinch?.anchor,mid);
+          });
+        },{passive:false});
+        const finishWordPinch=event=>{
+          if(event.touches.length<2)wordPinch=null;
+        };
+        wordReader.body.addEventListener('touchend',finishWordPinch,{passive:true});
+        wordReader.body.addEventListener('touchcancel',()=>{wordPinch=null;},{passive:true});
         requestAnimationFrame(fitWordPages);
         if(typeof ResizeObserver!=='undefined'){
           const wordResizeObserver=new ResizeObserver(()=>{
